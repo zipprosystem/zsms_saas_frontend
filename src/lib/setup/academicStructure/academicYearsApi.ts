@@ -1,6 +1,7 @@
 import { apiFetch } from "@/lib/api/client";
 import { DEV_AUTH_BYPASS } from "@/lib/auth/authBridge";
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
+import { extractErpError } from "@/lib/setup/erpError";
 
 /**
  * Confirmed contract: { success, data }, Bearer auth via apiFetch. A new
@@ -39,7 +40,8 @@ export type AcademicYear = {
   start_date: string;
   end_date: string;
   is_active: boolean;
-  school_mode: SchoolMode;
+  /** null = the backend sent a missing/unrecognised value — never guessed (see schoolModeFromWire). */
+  school_mode: SchoolMode | null;
 };
 
 export type AcademicYearInput = {
@@ -55,33 +57,82 @@ async function parseBody(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
-function toResult<T>(response: Response, body: unknown): CrudResult<T> {
-  if (response.status === 403) return { ok: false, kind: "forbidden" };
-  if (response.status === 409) return { ok: false, kind: "conflict" };
-  if (response.status === 422) {
-    const rawErrors = (body as { data?: { errors?: unknown }; errors?: unknown } | null)?.data?.errors
-      ?? (body as { errors?: unknown } | null)?.errors;
-    return { ok: false, kind: "validation", errors: Array.isArray(rawErrors) ? rawErrors : [] };
+/** The form's field keys — a backend VALIDATION_ERROR path naming one of these is shown on that field. */
+const FORM_FIELDS = new Set(["name", "start_date", "end_date", "school_mode"]);
+
+/**
+ * The backend's 422 VALIDATION_ERROR message is the Zod issues joined as
+ * "path: message; path: message" (helpers/request-validation.ts). When every
+ * issue names a form field, they become per-field errors (shown under the
+ * field); otherwise null, and the caller shows the whole message in the banner.
+ */
+function fieldErrorsFrom(message: string | null): Array<{ field: string; message: string }> | null {
+  if (!message) return null;
+  const errors: Array<{ field: string; message: string }> = [];
+  for (const part of message.split("; ")) {
+    const match = /^([a-z_]+): (.+)$/.exec(part.trim());
+    if (!match || !FORM_FIELDS.has(match[1])) return null;
+    errors.push({ field: match[1], message: match[2] });
   }
+  return errors.length > 0 ? errors : null;
+}
+
+/**
+ * ERP error body { success:false, error:{ code, message } } -> CrudResult.
+ * Codes from the backend's academics.service.ts / request-validation.ts.
+ */
+function toResult<T>(response: Response, body: unknown): CrudResult<T> {
+  const { code, message } = extractErpError(body);
+  const text = message ?? undefined;
+
+  if (code === "DUPLICATE_NAME") {
+    return { ok: false, kind: "validation", errors: [{ field: "name", message: text, code }] };
+  }
+  if (code === "VALIDATION_ERROR" || response.status === 422) {
+    const fieldErrors = fieldErrorsFrom(message);
+    if (fieldErrors) return { ok: false, kind: "validation", errors: fieldErrors };
+    // Not attributable to a field: the banner shows the backend's own text. Keeps the 4xx status so it's never retried.
+    return { ok: false, kind: "server", message: text, status: response.status };
+  }
+  // ACTIVE_YEAR_DELETE (409), ACADEMIC_YEAR_NOT_FOUND (404), any other conflict — the backend's message reaches the banner.
+  if (code === "ACTIVE_YEAR_DELETE" || code === "ACADEMIC_YEAR_NOT_FOUND" || response.status === 404 || response.status === 409) {
+    return { ok: false, kind: "conflict", message: text };
+  }
+  if (code === "FORBIDDEN" || response.status === 403) return { ok: false, kind: "forbidden", message: text };
   // 401 isn't handled here: apiFetch already retries once via /auth/refresh
   // and force-logs-out + redirects to /login on failure, same as every
   // other authenticated call in this app.
-  return { ok: false, kind: "server", status: response.status };
+  return { ok: false, kind: "server", message: text, status: response.status };
 }
 
-// CONFIRMED: school_mode is live on /erp/academic-years (Muntajir shipped
-// it) — this is no longer masking a field that might not exist yet. Every
-// entity read in this file still goes through this, but now purely as a
-// defensive null/invalid-value guard (a genuinely missing or malformed
-// value defaults to "both", the least-restrictive choice: nothing gets
-// hidden) rather than an everyday fallback the real data is expected to
-// need.
-function normalizeSchoolMode(value: unknown): SchoolMode {
-  return value === "day" || value === "boarding" || value === "both" ? value : "both";
+/**
+ * school_mode on the wire is "Day" | "Boarding" | "Both" — the backend
+ * stores and accepts exactly these and rejects lowercase (422). The app
+ * keeps lowercase internally; the mapping happens only here, both ways.
+ */
+const SCHOOL_MODE_TO_WIRE: Record<SchoolMode, "Day" | "Boarding" | "Both"> = {
+  day: "Day",
+  boarding: "Boarding",
+  both: "Both",
+};
+
+/**
+ * Wire -> app. Also accepts the lowercase form (tolerant reader). A missing
+ * or unrecognised value becomes null — NOT "both": the edit form then asks
+ * for a mode instead of silently saving a guessed one.
+ */
+function schoolModeFromWire(value: unknown): SchoolMode | null {
+  if (typeof value !== "string") return null;
+  const lower = value.trim().toLowerCase();
+  return lower === "day" || lower === "boarding" || lower === "both" ? lower : null;
 }
 
 function normalizeAcademicYear(raw: AcademicYear): AcademicYear {
-  return { ...raw, school_mode: normalizeSchoolMode((raw as { school_mode?: unknown }).school_mode) };
+  return { ...raw, school_mode: schoolModeFromWire((raw as { school_mode?: unknown }).school_mode) };
+}
+
+function toWireInput(data: AcademicYearInput): Omit<AcademicYearInput, "school_mode"> & { school_mode: string } {
+  return { ...data, school_mode: SCHOOL_MODE_TO_WIRE[data.school_mode] };
 }
 
 // Confirmed shape: data.items. Still falls back to [] rather than crashing
@@ -114,7 +165,7 @@ async function create(data: AcademicYearInput): Promise<CrudResult<AcademicYear>
 
   let response: Response;
   try {
-    response = await apiFetch(BASE_PATH, { method: "POST", body: JSON.stringify(data) });
+    response = await apiFetch(BASE_PATH, { method: "POST", body: JSON.stringify(toWireInput(data)) });
   } catch {
     return { ok: false, kind: "network" };
   }
@@ -135,7 +186,7 @@ async function update(id: string, data: AcademicYearInput): Promise<CrudResult<A
   try {
     response = await apiFetch(`${BASE_PATH}/${encodeURIComponent(id)}`, {
       method: "PUT",
-      body: JSON.stringify(data),
+      body: JSON.stringify(toWireInput(data)),
     });
   } catch {
     return { ok: false, kind: "network" };

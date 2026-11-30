@@ -101,7 +101,7 @@ export function AcademicYearsScreen() {
         },
       ]}
       emptyFormState={EMPTY_FORM}
-      toFormState={(row) => ({ name: row.name, start_date: row.start_date, end_date: row.end_date, school_mode: row.school_mode })}
+      toFormState={(row) => ({ name: row.name, start_date: row.start_date, end_date: row.end_date, school_mode: row.school_mode ?? "" })}
       validate={(data) => {
         const errors: Record<string, string> = {};
         if (!data.name.trim()) errors.name = t("setup.academicYears.errors.nameRequired");
