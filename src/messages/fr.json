@@ -1515,6 +1515,7 @@
       "corePillTitle": "Matière principale — incluse automatiquement, ne peut pas être retirée",
       "coreReadOnlyNote": "Les matières principales sont automatiques pour tous les élèves de cette classe et ne peuvent pas être retirées ici.",
       "toggleFailed": "Impossible de mettre à jour cette inscription. Réessayez.",
+      "loadFailed": "Impossible de charger les inscriptions aux matières. Actualisez pour réessayer.",
       "cardStats": "{students, plural, one {# élève} other {# élèves}} · {subjects, plural, one {# matière} other {# matières}}",
       "subjectSearchPlaceholder": "Rechercher par matière ou classe…",
       "studentSearchPlaceholder": "Rechercher par nom ou n° d'admission…",
@@ -1545,6 +1546,9 @@
         "submitting": "Inscription…",
         "success": "{count, plural, one {# option inscrite} other {# options inscrites}}",
         "failed": "Impossible d'inscrire ces élèves. Réessayez.",
+        "partialFailed": "{created, plural, one {# option inscrite} other {# options inscrites}} ; {failed, plural, one {# n'a pas pu être inscrite} other {# n'ont pas pu être inscrites}} : {reason}",
+        "failedReasonUnknown": "veuillez réessayer",
+        "successWithExisting": "{count, plural, one {# option inscrite} other {# options inscrites}} · {existing, plural, one {# déjà inscrite} other {# déjà inscrites}}",
         "fields": {
           "class": "Classe",
           "classPlaceholder": "Sélectionnez une classe",
