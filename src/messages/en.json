@@ -1507,6 +1507,7 @@
       "corePillTitle": "Core subject — automatically included, can't be removed",
       "coreReadOnlyNote": "Core subjects are automatic for every student in this class and can't be removed here.",
       "toggleFailed": "Couldn't update this enrolment. Try again.",
+      "loadFailed": "Couldn't load subject enrolments. Refresh to try again.",
       "cardStats": "{students, plural, one {# student} other {# students}} · {subjects, plural, one {# subject} other {# subjects}}",
       "subjectSearchPlaceholder": "Search by subject or class…",
       "studentSearchPlaceholder": "Search by student name or admission no…",
@@ -1537,6 +1538,9 @@
         "submitting": "Enrolling…",
         "success": "{count, plural, one {# elective enrolled} other {# electives enrolled}}",
         "failed": "Couldn't enrol these students. Try again.",
+        "partialFailed": "{created, plural, one {# elective enrolled} other {# electives enrolled}}; {failed, plural, one {# couldn't be enrolled} other {# couldn't be enrolled}}: {reason}",
+        "failedReasonUnknown": "please try again",
+        "successWithExisting": "{count, plural, one {# elective enrolled} other {# electives enrolled}} · {existing, plural, one {# already enrolled} other {# already enrolled}}",
         "fields": {
           "class": "Class",
           "classPlaceholder": "Select a class",

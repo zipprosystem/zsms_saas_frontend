@@ -38,8 +38,8 @@ import {
   effectiveSubjectIds,
   getCoreClassSubjectIds,
   listSubjectEnrolments,
+  createSubjectEnrolment,
   removeSubjectEnrolment,
-  setStudentElectives,
   subjectEnrolmentsQueryKey,
   type SubjectEnrolment,
 } from "@/lib/setup/academicStructure/subjectEnrolmentApi";
@@ -186,10 +186,13 @@ function SubjectEnrolmentTable({ yearId }: { yearId: string }) {
 
   const enrolmentsQuery = useQuery({
     queryKey: subjectEnrolmentsQueryKey(yearId),
-    queryFn: () => listSubjectEnrolments(yearId),
+    queryFn: () => listSubjectEnrolments(yearId).then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
   const enrolments: SubjectEnrolment[] = enrolmentsQuery.data?.ok ? enrolmentsQuery.data.data : [];
+  // A fresh tenant returns an empty list (ok) — only a real failure shows the load error.
+  const enrolmentsFailed =
+    enrolmentsQuery.isError || (!!enrolmentsQuery.data && !enrolmentsQuery.data.ok && !isDevBypassUnavailable(enrolmentsQuery.data));
 
   const classById = (id: string): SchoolClass | null => classes.find((cls) => cls.id === id) ?? null;
   const schoolTypeById = (id: string): SchoolType | null => schoolTypes.find((type) => type.id === id) ?? null;
@@ -206,33 +209,32 @@ function SubjectEnrolmentTable({ yearId }: { yearId: string }) {
   const termIdsForType = allTerms.filter((term) => term.term_type === termType).map((term) => term.id);
   const termDetailsInScope = termDetails.filter((row) => termIdsForType.includes(row.class_term_id));
 
+  /** The backend's own text when it sent one (e.g. a VALIDATION_ERROR reason), else the generic message. */
+  const mutationFailedMessage = (result: { ok: false; kind: string; message?: string }) =>
+    result.message ?? t("setup.subjectEnrolment.toggleFailed");
+
+  // No PUT on the backend: a toggle is one DELETE (enrolled) or one POST (not enrolled).
   const handleToggleElective = async (row: StudentTermDetail, classSubjectId: string) => {
     const key = `${row.student_id}:${row.class_term_id}`;
     setMutatingKey(key);
-    const currentElectiveIds = enrolments
-      .filter((row2) => row2.student_id === row.student_id && row2.class_term_id === row.class_term_id)
-      .map((row2) => row2.class_subject_id);
-    const desired = currentElectiveIds.includes(classSubjectId)
-      ? currentElectiveIds.filter((id) => id !== classSubjectId)
-      : [...currentElectiveIds, classSubjectId];
-    const result = await setStudentElectives(yearId, row.student_id, row.class_term_id, row.section_id, desired);
+    const existing = enrolments.find(
+      (e) => e.student_id === row.student_id && e.class_term_id === row.class_term_id && e.class_subject_id === classSubjectId,
+    );
+    const result = existing
+      ? await removeSubjectEnrolment(existing.id)
+      : await createSubjectEnrolment({ student_id: row.student_id, class_subject_id: classSubjectId, class_term_id: row.class_term_id });
     setMutatingKey(null);
-    if (!result.ok) {
-      showToast(t("setup.subjectEnrolment.toggleFailed"));
-      return;
-    }
+    // Refetch either way — a failure may mean the list is stale.
     queryClient.invalidateQueries({ queryKey: subjectEnrolmentsQueryKey(yearId) });
+    if (!result.ok) showToast(mutationFailedMessage(result), "error");
   };
 
   const handleRemoveEnrolment = async (enrolmentId: string) => {
     setMutatingKey(enrolmentId);
     const result = await removeSubjectEnrolment(enrolmentId);
     setMutatingKey(null);
-    if (!result.ok) {
-      showToast(t("setup.subjectEnrolment.toggleFailed"));
-      return;
-    }
     queryClient.invalidateQueries({ queryKey: subjectEnrolmentsQueryKey(yearId) });
+    if (!result.ok) showToast(mutationFailedMessage(result), "error");
   };
 
   const renderStudentRowPills = (row: StudentTermDetail) => {
@@ -356,6 +358,7 @@ function SubjectEnrolmentTable({ yearId }: { yearId: string }) {
       </div>
 
       {devBypassActive ? <p className="text-xs text-text-muted">{t("setup.subjectEnrolment.devBypassNotice")}</p> : null}
+      {enrolmentsFailed ? <p className="text-sm text-error">{t("setup.subjectEnrolment.loadFailed")}</p> : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1 rounded-lg border border-border bg-surface p-1">

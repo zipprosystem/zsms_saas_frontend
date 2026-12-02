@@ -122,21 +122,35 @@ export function EnrolSubjectsModal({ yearId, termType, onClose }: EnrolSubjectsM
 
     setIsSubmitting(true);
     const result = await enrolStudentsInElectives({
-      academic_year_id: yearId,
       class_term_id: resolvedTerm.id,
-      students: eligibleStudents
-        .filter((entry) => studentIds.includes(entry.student.id))
-        .map((entry) => ({ student_id: entry.student.id, section_id: entry.row.section_id })),
+      student_ids: eligibleStudents.filter((entry) => studentIds.includes(entry.student.id)).map((entry) => entry.student.id),
       elective_class_subject_ids: electiveIds,
     });
     setIsSubmitting(false);
 
     if (!result.ok) {
-      showToast(t("setup.subjectEnrolment.enrolModal.failed"));
+      showToast(t("setup.subjectEnrolment.enrolModal.failed"), "error");
       return;
     }
     queryClient.invalidateQueries({ queryKey: subjectEnrolmentsQueryKey(yearId) });
-    showToast(t("setup.subjectEnrolment.enrolModal.success", { count: result.data.created_count }));
+    const { created_count, existing_count, failed_count, first_failure_message } = result.data;
+    if (failed_count > 0) {
+      // Partial (or total) failure: keep the modal open so the admin can see what they picked and retry.
+      showToast(
+        t("setup.subjectEnrolment.enrolModal.partialFailed", {
+          created: created_count,
+          failed: failed_count,
+          reason: first_failure_message ?? t("setup.subjectEnrolment.enrolModal.failedReasonUnknown"),
+        }),
+        "error",
+      );
+      return;
+    }
+    showToast(
+      existing_count > 0
+        ? t("setup.subjectEnrolment.enrolModal.successWithExisting", { count: created_count, existing: existing_count })
+        : t("setup.subjectEnrolment.enrolModal.success", { count: created_count }),
+    );
     onClose();
   };
 
