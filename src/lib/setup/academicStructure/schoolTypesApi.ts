@@ -3,11 +3,15 @@ import { DEV_AUTH_BYPASS } from "@/lib/auth/authBridge";
 import { extractErpError } from "@/lib/setup/erpError";
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
 import {
+  REPORT_LOGO_LIVE,
   SCHOOL_TYPE_ASSIGNMENTS_LIVE,
   assignmentsFromWire,
   deleteMockAssignments,
+  deletePendingReportLogo,
   loadMockAssignments,
+  loadPendingReportLogo,
   saveMockAssignments,
+  savePendingReportLogo,
   type SchoolTypeAssignments,
 } from "@/lib/setup/academicStructure/schoolTypeAssignments";
 import { devCreate, devList, devRemove, devUpdate } from "@/lib/setup/academicStructure/schoolTypesDevMock";
@@ -57,21 +61,31 @@ import { devCreate, devList, devRemove, devUpdate } from "@/lib/setup/academicSt
  *   SCHOOL_TYPE_HAS_CLASSES -> 409 delete conflict, item NOT removed
  *                              locally, backend message surfaced as-is
  *   SCHOOL_TYPE_NOT_FOUND  -> conflict (stale row)
+ * Assignment / report-field codes (backend academics.service.ts,
+ * result-templates / id-card-templates / staff services):
+ *   RESULT_TEMPLATE_REQUIRED | _NOT_AVAILABLE | _NOT_FOUND -> `result_template_id` field
+ *   SCHOOL_TYPE_SIGNER_XOR  -> both signatory fields (Head Teacher OR Principal, not both)
+ *   STAFF_NOT_FOUND         -> the signatory field whose id the message names, else banner
+ *   ID_CARD_TEMPLATE_*      -> banner with the backend's text (doesn't say which card)
+ *   VALIDATION_ERROR (422)  -> "path: msg; path: msg" split onto form fields, else banner
  * Any other/missing code falls back to the plain status-code classification
- * (403/409/422/else), same defensive pattern as Award Bodies/Academic Years.
+ * (403/404/409/422/else), same defensive pattern as Academic Years.
  *
- * TEMPLATE ASSIGNMENTS + REPORT IDENTITY (result_template_id,
- * student_id_card_template_id, staff_id_card_template_id,
- * report_logo_file_id, report_display_name, motto, mission_statement,
- * auto_fill_attainment_default, head_teacher_staff_id, principal_staff_id
- * — the last two for the ACTIVE academic session) — not in the backend yet. While SCHOOL_TYPE_ASSIGNMENTS_LIVE is false they're kept in a
- * MOCK side-store and merged on read; the real POST/PUT body above is
- * unchanged. See schoolTypeAssignments.ts.
+ * TEMPLATE ASSIGNMENTS + REPORT IDENTITY — LIVE (SCHOOL_TYPE_ASSIGNMENTS_LIVE).
+ * POST/PUT also carry result_template_id, student_id_card_template_id,
+ * staff_id_card_template_id, report_display_name, motto, mission_statement,
+ * auto_fill_attainment_default (the backend's accepted alias of its
+ * auto_fill_from_grade_book_default column), head_teacher_staff_id,
+ * principal_staff_id; the response entity returns them all and they're read
+ * from it. PUT omits result_template_id when it's empty (the backend
+ * rejects null there — an assignment can be replaced, never cleared).
+ * report_logo_file_id is PENDING BACKEND: never sent, kept in this browser
+ * and merged on read (see schoolTypeAssignments.ts, REPORT_LOGO_LIVE).
  *
  * DEV_AUTH_BYPASS: list/create/update/remove fall back to a throwaway
  * localStorage mock (schoolTypesDevMock.ts) instead of returning
- * devBypassUnavailable — local-only scaffolding for the assignment flow,
- * removed when the flag flips.
+ * devBypassUnavailable, with all ten assignment fields in the mock
+ * side-store (the exam mock reads them from there) — local-only scaffolding.
  */
 export type SchoolTypeClass = {
   id: string;
@@ -90,7 +104,6 @@ type SchoolTypeBase = {
 
 export type SchoolType = SchoolTypeBase & SchoolTypeAssignments;
 
-/** What the real POST/PUT body carries today. */
 type SchoolTypeBaseInput = {
   name: string;
   award_body_ids: string[];
@@ -99,42 +112,103 @@ type SchoolTypeBaseInput = {
 
 export type SchoolTypeInput = SchoolTypeBaseInput & SchoolTypeAssignments;
 
+/** What the real POST/PUT body carries: everything except the pending-backend report logo. */
+type SchoolTypeWireInput = SchoolTypeBaseInput &
+  Omit<SchoolTypeAssignments, "report_logo_file_id" | "result_template_id"> & { result_template_id?: string | null };
+
 const BASE_PATH = "erp/school-types";
 
 async function parseBody(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
-function toResult<T>(response: Response, body: unknown): CrudResult<T> {
-  const { code, message } = extractErpError(body);
+/** The form's field keys (SchoolTypesScreen) — a backend VALIDATION_ERROR path naming one is shown on that field. */
+const FORM_FIELDS = new Set([
+  "name",
+  "award_body_ids",
+  "description",
+  "result_template_id",
+  "student_id_card_template_id",
+  "staff_id_card_template_id",
+  "report_display_name",
+  "motto",
+  "mission_statement",
+  "auto_fill_attainment_default",
+  "head_teacher_staff_id",
+  "principal_staff_id",
+]);
 
-  if (code === "DUPLICATE_NAME") {
-    return { ok: false, kind: "validation", errors: [{ field: "name", message: message ?? undefined }] };
+/** Backend paths that name a form field differently. */
+const FIELD_ALIASES: Record<string, string> = {
+  auto_fill_from_grade_book_default: "auto_fill_attainment_default",
+  award_body_id: "award_body_ids",
+};
+
+/**
+ * The backend's 422 VALIDATION_ERROR message is the Zod issues joined as
+ * "path: message; path: message" (helpers/request-validation.ts). When every
+ * issue names a form field (an array index like award_body_ids.0 counts as
+ * its field), they become per-field errors; otherwise null, and the caller
+ * shows the whole message in the banner. Same parsing as Academic Years.
+ */
+function fieldErrorsFrom(message: string | null): Array<{ field: string; message: string }> | null {
+  if (!message) return null;
+  const errors: Array<{ field: string; message: string }> = [];
+  for (const part of message.split("; ")) {
+    const match = /^([a-z_]+)(?:\.\d+)?: (.+)$/.exec(part.trim());
+    const field = match ? (FIELD_ALIASES[match[1]] ?? match[1]) : null;
+    if (!match || !field || !FORM_FIELDS.has(field)) return null;
+    errors.push({ field, message: match[2] });
   }
-  if (code === "AWARD_BODY_REQUIRED" || code === "AWARD_BODY_NOT_FOUND") {
-    return {
-      ok: false,
-      kind: "validation",
-      errors: [{ field: "award_body_ids", message: message ?? undefined }],
-    };
+  return errors.length > 0 ? errors : null;
+}
+
+const RESULT_TEMPLATE_CODES = new Set(["RESULT_TEMPLATE_REQUIRED", "RESULT_TEMPLATE_NOT_AVAILABLE", "RESULT_TEMPLATE_NOT_FOUND"]);
+
+/**
+ * ERP error body { success:false, error:{ code, message } } -> CrudResult.
+ * `input` (create/update only) lets STAFF_NOT_FOUND land on the signatory
+ * field whose id the backend's message names.
+ */
+function toResult<T>(response: Response, body: unknown, input?: SchoolTypeWireInput): CrudResult<T> {
+  const { code, message } = extractErpError(body);
+  const text = message ?? undefined;
+  const onField = (...fields: string[]): CrudResult<T> => ({
+    ok: false,
+    kind: "validation",
+    errors: fields.map((field) => ({ field, message: text, code: code ?? undefined })),
+  });
+
+  if (code === "DUPLICATE_NAME") return onField("name");
+  if (code === "AWARD_BODY_REQUIRED" || code === "AWARD_BODY_NOT_FOUND") return onField("award_body_ids");
+  if (code && RESULT_TEMPLATE_CODES.has(code)) return onField("result_template_id");
+  if (code === "SCHOOL_TYPE_SIGNER_XOR") return onField("head_teacher_staff_id", "principal_staff_id");
+  if (code === "STAFF_NOT_FOUND" && message && input) {
+    const fields = (["head_teacher_staff_id", "principal_staff_id"] as const).filter((field) => {
+      const id = input[field];
+      return !!id && message.includes(id);
+    });
+    if (fields.length > 0) return onField(...fields);
   }
   if (code === "SCHOOL_TYPE_HAS_CLASSES" || code === "SCHOOL_TYPE_NOT_FOUND") {
-    return { ok: false, kind: "conflict", message: message ?? undefined };
+    return { ok: false, kind: "conflict", message: text };
   }
-  if (code === "FORBIDDEN" || code === "UNAUTHORIZED") {
-    return { ok: false, kind: "forbidden", message: message ?? undefined };
+  if (code === "FORBIDDEN" || code === "UNAUTHORIZED" || response.status === 403) {
+    return { ok: false, kind: "forbidden", message: text };
   }
-  if (code === "VALIDATION_ERROR") {
-    return { ok: false, kind: "server", message: message ?? undefined, status: response.status };
+  if (code === "VALIDATION_ERROR" || response.status === 422) {
+    const fieldErrors = fieldErrorsFrom(message);
+    if (fieldErrors) return { ok: false, kind: "validation", errors: fieldErrors };
+    // Not attributable to a field (ID_CARD_TEMPLATE_*, unparseable message):
+    // the banner shows the backend's own text. Keeps the 4xx status so it's never retried.
+    return { ok: false, kind: "server", message: text, status: response.status };
   }
-
-  if (response.status === 403) return { ok: false, kind: "forbidden" };
-  if (response.status === 409) return { ok: false, kind: "conflict", message: message ?? undefined };
-  if (response.status === 422) return { ok: false, kind: "validation", errors: [] };
+  if (response.status === 409) return { ok: false, kind: "conflict", message: text };
   // 401 isn't handled here: apiFetch already retries once via /auth/refresh
   // and force-logs-out + redirects to /login on failure, same as every
-  // other authenticated call in this app.
-  return { ok: false, kind: "server", message: message ?? undefined, status: response.status };
+  // other authenticated call in this app. 404s (STAFF_NOT_FOUND without a
+  // matching id, ID_CARD_TEMPLATE_NOT_FOUND) reach the banner with their text.
+  return { ok: false, kind: "server", message: text, status: response.status };
 }
 
 function extractSchoolTypeList(body: unknown): SchoolTypeBase[] {
@@ -159,7 +233,7 @@ async function realList(): Promise<CrudResult<SchoolTypeBase[]>> {
   return toResult(response, body);
 }
 
-async function realCreate(data: SchoolTypeBaseInput | SchoolTypeInput): Promise<CrudResult<SchoolTypeBase>> {
+async function realCreate(data: SchoolTypeWireInput): Promise<CrudResult<SchoolTypeBase>> {
   if (DEV_AUTH_BYPASS) return { ok: false, kind: "devBypassUnavailable" };
 
   let response: Response;
@@ -175,10 +249,10 @@ async function realCreate(data: SchoolTypeBaseInput | SchoolTypeInput): Promise<
     if (created) return { ok: true, data: created };
     return { ok: false, kind: "server" };
   }
-  return toResult(response, body);
+  return toResult(response, body, data);
 }
 
-async function realUpdate(id: string, data: SchoolTypeBaseInput | SchoolTypeInput): Promise<CrudResult<SchoolTypeBase>> {
+async function realUpdate(id: string, data: SchoolTypeWireInput): Promise<CrudResult<SchoolTypeBase>> {
   if (DEV_AUTH_BYPASS) return { ok: false, kind: "devBypassUnavailable" };
 
   let response: Response;
@@ -197,7 +271,7 @@ async function realUpdate(id: string, data: SchoolTypeBaseInput | SchoolTypeInpu
     if (updated) return { ok: true, data: updated };
     return { ok: false, kind: "server" };
   }
-  return toResult(response, body);
+  return toResult(response, body, data);
 }
 
 async function realRemove(id: string): Promise<CrudResult<void>> {
@@ -219,8 +293,17 @@ async function realRemove(id: string): Promise<CrudResult<void>> {
 // Public surface: real (or dev-bypass mock) School Type + assignments.
 // ---------------------------------------------------------------------------
 
-function baseInput(data: SchoolTypeInput): SchoolTypeBaseInput {
-  return { name: data.name, award_body_ids: data.award_body_ids, description: data.description };
+/**
+ * The real POST/PUT body: the base fields + the nine backend-accepted
+ * assignment fields. report_logo_file_id is never sent (pending backend).
+ * PUT leaves out an empty result_template_id — the backend rejects null on
+ * update; POST always sends it (empty -> the backend's required error).
+ */
+function toWireInput(data: SchoolTypeInput, mode: "create" | "update"): SchoolTypeWireInput {
+  const { report_logo_file_id: _pendingBackend, result_template_id, ...rest } = data;
+  void _pendingBackend;
+  if (mode === "update" && !result_template_id) return rest;
+  return { ...rest, result_template_id };
 }
 
 function assignmentsOf(data: SchoolTypeInput): SchoolTypeAssignments {
@@ -238,18 +321,26 @@ function assignmentsOf(data: SchoolTypeInput): SchoolTypeAssignments {
   };
 }
 
-/** Live: the ten fields come back on the entity itself. Mock: merged from the side-store. */
+/** Whether the real backend is behind this call (the dev bypass keeps every assignment field in the mock side-store). */
+const assignmentsFromBackend = SCHOOL_TYPE_ASSIGNMENTS_LIVE && !DEV_AUTH_BYPASS;
+
+/**
+ * Real tenants: the fields come back on the entity itself; the report logo
+ * (pending backend) is merged from this browser's pending-logo store.
+ * Dev bypass: everything is merged from the mock side-store.
+ */
 function withAssignments(row: SchoolTypeBase): SchoolType {
-  const assignments = SCHOOL_TYPE_ASSIGNMENTS_LIVE
-    ? assignmentsFromWire(row as unknown as Record<string, unknown>)
-    : loadMockAssignments(row.id);
+  if (!assignmentsFromBackend) return { ...row, ...loadMockAssignments(row.id) };
+  const assignments = assignmentsFromWire(row as unknown as Record<string, unknown>);
+  if (!REPORT_LOGO_LIVE) assignments.report_logo_file_id = loadPendingReportLogo(row.id);
   return { ...row, ...assignments };
 }
 
-/** Mock: the base save succeeded, so persist its assignments alongside. */
+/** The save succeeded: keep whatever still lives in this browser (all fields under the bypass, else the pending logo). */
 function afterSave(result: CrudResult<SchoolTypeBase>, data: SchoolTypeInput): CrudResult<SchoolType> {
   if (!result.ok) return result;
-  if (!SCHOOL_TYPE_ASSIGNMENTS_LIVE) saveMockAssignments(result.data.id, assignmentsOf(data));
+  if (!assignmentsFromBackend) saveMockAssignments(result.data.id, assignmentsOf(data));
+  else if (!REPORT_LOGO_LIVE) savePendingReportLogo(result.data.id, data.report_logo_file_id);
   return { ok: true, data: withAssignments(result.data) };
 }
 
@@ -259,18 +350,19 @@ async function list(): Promise<CrudResult<SchoolType[]>> {
 }
 
 async function create(data: SchoolTypeInput): Promise<CrudResult<SchoolType>> {
-  const body = SCHOOL_TYPE_ASSIGNMENTS_LIVE ? data : baseInput(data);
-  return afterSave(DEV_AUTH_BYPASS ? await devCreate(data) : await realCreate(body), data);
+  return afterSave(DEV_AUTH_BYPASS ? await devCreate(data) : await realCreate(toWireInput(data, "create")), data);
 }
 
 async function update(id: string, data: SchoolTypeInput): Promise<CrudResult<SchoolType>> {
-  const body = SCHOOL_TYPE_ASSIGNMENTS_LIVE ? data : baseInput(data);
-  return afterSave(DEV_AUTH_BYPASS ? await devUpdate(id, data) : await realUpdate(id, body), data);
+  return afterSave(DEV_AUTH_BYPASS ? await devUpdate(id, data) : await realUpdate(id, toWireInput(data, "update")), data);
 }
 
 async function remove(id: string): Promise<CrudResult<void>> {
   const result = DEV_AUTH_BYPASS ? await devRemove(id) : await realRemove(id);
-  if (result.ok && !SCHOOL_TYPE_ASSIGNMENTS_LIVE) deleteMockAssignments(id);
+  if (result.ok) {
+    if (!assignmentsFromBackend) deleteMockAssignments(id);
+    else if (!REPORT_LOGO_LIVE) deletePendingReportLogo(id);
+  }
   return result;
 }
 

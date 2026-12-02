@@ -280,6 +280,8 @@ export function SchoolTypesScreen() {
             placeholder={t("setup.schoolTypes.fields.description.placeholder")}
             value={data.description}
             onChange={(event) => onChange({ description: event.target.value })}
+            hasError={!!errors.description}
+            error={errors.description}
             maxLength={100}
           />
 
@@ -302,6 +304,8 @@ export function SchoolTypesScreen() {
             value={data.student_id_card_template_id}
             onChange={(event) => onChange({ student_id_card_template_id: event.target.value })}
             disabled={studentCards.isLoading}
+            hasError={!!errors.student_id_card_template_id}
+            error={errors.student_id_card_template_id}
           >
             <option value="">{t("setup.schoolTypes.fields.idCardNone")}</option>
             {templateOptions(studentCards.items, data.student_id_card_template_id)}
@@ -313,6 +317,8 @@ export function SchoolTypesScreen() {
             value={data.staff_id_card_template_id}
             onChange={(event) => onChange({ staff_id_card_template_id: event.target.value })}
             disabled={staffCards.isLoading}
+            hasError={!!errors.staff_id_card_template_id}
+            error={errors.staff_id_card_template_id}
           >
             <option value="">{t("setup.schoolTypes.fields.idCardNone")}</option>
             {templateOptions(staffCards.items, data.staff_id_card_template_id)}
@@ -325,6 +331,8 @@ export function SchoolTypesScreen() {
               placeholder={t("setup.schoolTypes.fields.reportSchoolName.placeholder")}
               value={data.report_display_name}
               onChange={(event) => onChange({ report_display_name: event.target.value })}
+              hasError={!!errors.report_display_name}
+              error={errors.report_display_name}
               maxLength={150}
             />
             <p className="text-xs text-text-muted">{t("setup.schoolTypes.fields.reportSchoolName.helper")}</p>
@@ -337,6 +345,8 @@ export function SchoolTypesScreen() {
               placeholder={t("setup.schoolTypes.fields.reportMotto.placeholder")}
               value={data.motto}
               onChange={(event) => onChange({ motto: event.target.value })}
+              hasError={!!errors.motto}
+              error={errors.motto}
               maxLength={120}
             />
             <p className="text-xs text-text-muted">{t("setup.schoolTypes.fields.reportMotto.helper")}</p>
@@ -349,6 +359,8 @@ export function SchoolTypesScreen() {
               placeholder={t("setup.schoolTypes.fields.reportMissionStatement.placeholder")}
               value={data.mission_statement}
               onChange={(event) => onChange({ mission_statement: event.target.value })}
+              hasError={!!errors.mission_statement}
+              error={errors.mission_statement}
               maxLength={500}
               rows={3}
             />
@@ -365,6 +377,8 @@ export function SchoolTypesScreen() {
                 value={data.head_teacher_staff_id}
                 onChange={(event) => onChange({ head_teacher_staff_id: event.target.value })}
                 disabled={signatoriesQuery.isPending}
+                hasError={!!errors.head_teacher_staff_id}
+                error={errors.head_teacher_staff_id}
               >
                 <option value="">{t("setup.schoolTypes.fields.signatories.none")}</option>
                 {signatoryOptions(data.head_teacher_staff_id)}
@@ -375,6 +389,8 @@ export function SchoolTypesScreen() {
                 value={data.principal_staff_id}
                 onChange={(event) => onChange({ principal_staff_id: event.target.value })}
                 disabled={signatoriesQuery.isPending}
+                hasError={!!errors.principal_staff_id}
+                error={errors.principal_staff_id}
               >
                 <option value="">{t("setup.schoolTypes.fields.signatories.none")}</option>
                 {signatoryOptions(data.principal_staff_id)}
