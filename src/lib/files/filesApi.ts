@@ -119,7 +119,7 @@ export type FileUploadPurpose =
   // UNCONFIRMED — HR staff passport / signature (staff module is mock-first).
   | "staff_photo"
   | "staff_signature"
-  // UNCONFIRMED — only sent once SCHOOL_TYPE_ASSIGNMENTS_LIVE flips (schoolTypeAssignments.ts).
+  // UNCONFIRMED — only sent once REPORT_LOGO_LIVE flips (schoolTypeAssignments.ts).
   | "report_logo";
 
 export async function uploadFile(file: File, purpose: FileUploadPurpose): Promise<CrudResult<AttachedFile>> {

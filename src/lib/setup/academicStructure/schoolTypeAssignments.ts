@@ -10,19 +10,26 @@ import { SEED_YEARS } from "@/lib/exam/mock/examMockSeeds";
  * report identity overrides (school name on reports, motto, mission
  * statement — blank falls back to Settings › School Identity), and the
  * default for its classes' "auto-fill attainment from Grade Book" switch
- * (auto_fill_attainment_default, default false — backend field pending),
- * and its report signatories: the Head Teacher and Principal (staff ids)
- * for the ACTIVE academic session.
+ * (auto_fill_attainment_default, default false), and its report
+ * signatories: the Head Teacher and Principal (staff ids).
  *
- * SWAP FLAG. The backend's School Type PUT doesn't accept these ten
- * fields yet. Until it does (false), they live in a per-browser MOCK side-store
- * keyed by school_type_id, merged onto each School Type on read
- * (schoolTypesApi.ts) — the real School Type POST/PUT body is untouched.
- * Flip to true once the backend ships them: the eight fields then travel
- * in the real POST/PUT body and are read from its response, and the
- * report logo goes through the real files service.
+ * SWAP FLAGS.
+ * SCHOOL_TYPE_ASSIGNMENTS_LIVE (true): the backend's School Type POST/PUT
+ * accepts nine of the ten fields (backend academics.validator.ts
+ * Create/UpdateSchoolTypeSchema, migrations 059/062/063) — they travel in
+ * the real body and are read back from its response (schoolTypesApi.ts).
+ * Under DEV_AUTH_BYPASS there is no backend, so they still live in the
+ * per-browser MOCK side-store below (the exam mock reads it).
+ *
+ * REPORT_LOGO_LIVE (false) — PENDING BACKEND: report_logo_file_id has no
+ * school_types column and isn't in the validator (migration 062: "does not
+ * add a School Type report-logo column"). It is NEVER sent; the upload and
+ * the chosen file id stay in this browser (pending-logo store below) and
+ * are merged onto the School Type on read. Flip once the backend ships the
+ * column and a confirmed files-service purpose.
  */
-export const SCHOOL_TYPE_ASSIGNMENTS_LIVE = false;
+export const SCHOOL_TYPE_ASSIGNMENTS_LIVE = true;
+export const REPORT_LOGO_LIVE = false;
 
 export type SchoolTypeAssignments = {
   /** Mandatory on save. */
@@ -47,10 +54,10 @@ export type SchoolTypeAssignments = {
    */
   auto_fill_attainment_default: boolean;
   /**
-   * Report signatories (staff ids) for the ACTIVE academic session — the
-   * backend stores them per session and carries them into the next one
-   * (Muntajir); the frontend only ever reads/writes the active session's
-   * pair. null = none selected (the report hides that signature).
+   * Report signatories (staff.id values, not users.id). null = none
+   * selected (the report hides that signature). Live, the backend keeps
+   * them on the School Type row and rejects both being set at once
+   * (SCHOOL_TYPE_SIGNER_XOR); the dev mock keeps them per mock session.
    */
   head_teacher_staff_id: string | null;
   principal_staff_id: string | null;
@@ -82,14 +89,15 @@ export function assignmentsFromWire(record: Record<string, unknown>): SchoolType
     report_display_name: read("report_display_name"),
     motto: read("motto"),
     mission_statement: read("mission_statement"),
-    auto_fill_attainment_default: record.auto_fill_attainment_default === true,
+    // The backend returns both names for the same column (auto_fill_from_grade_book_default is the stored one).
+    auto_fill_attainment_default: (record.auto_fill_from_grade_book_default ?? record.auto_fill_attainment_default) === true,
     head_teacher_staff_id: read("head_teacher_staff_id"),
     principal_staff_id: read("principal_staff_id"),
   };
 }
 
 // ---------------------------------------------------------------------------
-// MOCK side-store (SCHOOL_TYPE_ASSIGNMENTS_LIVE = false only)
+// MOCK side-store (DEV_AUTH_BYPASS only, now that SCHOOL_TYPE_ASSIGNMENTS_LIVE is true)
 // ---------------------------------------------------------------------------
 
 const ASSIGNMENTS_KEY = "zsms.mockSchoolTypeAssignments";
@@ -160,8 +168,35 @@ export function deleteMockAssignments(schoolTypeId: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// Report logo
+// Report logo — PENDING BACKEND (REPORT_LOGO_LIVE = false)
 // ---------------------------------------------------------------------------
+
+/**
+ * Real tenants: the report_logo_file_id each School Type was saved with,
+ * kept in this browser only because the backend has no field for it yet.
+ * Never sent to the server. Under DEV_AUTH_BYPASS the full mock side-store
+ * above holds it instead.
+ */
+const PENDING_LOGOS_KEY = "zsms.pendingSchoolTypeReportLogos";
+
+export function loadPendingReportLogo(schoolTypeId: string): string | null {
+  const pending = readJson<Record<string, string | null>>(PENDING_LOGOS_KEY);
+  if (pending && schoolTypeId in pending) return pending[schoolTypeId] ?? null;
+  // A logo picked before the other fields went live sits in the old side-store — keep showing it.
+  return readJson<Record<string, { report_logo_file_id?: string | null }>>(ASSIGNMENTS_KEY)?.[schoolTypeId]?.report_logo_file_id ?? null;
+}
+
+/** null is stored explicitly (not deleted), so a removed logo doesn't fall back to the old side-store's. */
+export function savePendingReportLogo(schoolTypeId: string, fileId: string | null): void {
+  const all = readJson<Record<string, string | null>>(PENDING_LOGOS_KEY) ?? {};
+  writeJson(PENDING_LOGOS_KEY, { ...all, [schoolTypeId]: fileId });
+}
+
+export function deletePendingReportLogo(schoolTypeId: string): void {
+  const all = readJson<Record<string, string | null>>(PENDING_LOGOS_KEY) ?? {};
+  delete all[schoolTypeId];
+  writeJson(PENDING_LOGOS_KEY, all);
+}
 
 /** FLAGGED: types/limit are this mock's choice — reconcile with the files service's real rules for this purpose. */
 export const REPORT_LOGO_ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
@@ -181,13 +216,14 @@ function readAsDataUrl(file: File): Promise<string> {
 }
 
 /**
- * Live: the real files service, purpose "report_logo" (UNCONFIRMED — must
- * be agreed with the backend before the flag flips). Mock: the image is
+ * REPORT_LOGO_LIVE: the real files service, purpose "report_logo"
+ * (UNCONFIRMED — must be agreed with the backend before the flag flips).
+ * Until then (also on real tenants): the image is
  * kept locally as a data URL under a generated id, so its preview
  * survives a reload in this browser only.
  */
 export async function uploadReportLogo(file: File): Promise<CrudResult<AttachedFile>> {
-  if (SCHOOL_TYPE_ASSIGNMENTS_LIVE) return uploadFile(file, "report_logo");
+  if (REPORT_LOGO_LIVE) return uploadFile(file, "report_logo");
 
   let dataUrl: string;
   try {
@@ -210,6 +246,6 @@ export function mockReportLogoUrl(fileId: string | null | undefined): string | n
 
 /** An <img>-ready URL for a stored report_logo_file_id (signed URL live, data URL in the mock). */
 export function useReportLogoUrl(fileId: string | null | undefined): string | null {
-  const liveUrl = useFileImageUrl(SCHOOL_TYPE_ASSIGNMENTS_LIVE ? fileId : null);
-  return SCHOOL_TYPE_ASSIGNMENTS_LIVE ? liveUrl : mockReportLogoUrl(fileId);
+  const liveUrl = useFileImageUrl(REPORT_LOGO_LIVE ? fileId : null);
+  return REPORT_LOGO_LIVE ? liveUrl : mockReportLogoUrl(fileId);
 }

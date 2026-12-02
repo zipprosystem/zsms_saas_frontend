@@ -16,8 +16,8 @@ import {
  * School Type's report logo — same pick → validate → upload-at-once →
  * store-the-file-id flow as AvatarUploadField, with a square
  * object-contain preview (logos aren't cropped to a circle). Uploads via
- * uploadReportLogo(), which is the MOCK local store until
- * SCHOOL_TYPE_ASSIGNMENTS_LIVE flips.
+ * uploadReportLogo(), which is the browser-local store until
+ * REPORT_LOGO_LIVE flips (the backend has no report-logo field yet).
  */
 export function ReportLogoUploadField({
   value,
