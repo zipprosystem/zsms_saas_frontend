@@ -60,8 +60,9 @@ export function AcademicReportScreen() {
   const m = (key: string, values?: Record<string, string | number>) => t(`exam.marks.${key}`, values);
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const filters = useExamEntryFilters("grade_based");
+  const filters = useExamEntryFilters("grade_based", { domain: "academicReport" });
   const { examId, subjectId, armId, actingAs } = filters;
+  const exam = filters.exams.find((item) => item.id === examId) ?? null;
 
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<GradeDraft>({});
@@ -71,8 +72,8 @@ export function AcademicReportScreen() {
   const sheetKey = [...examQueryKeys.marks(examId, subjectId, armId), actingAs];
   const sheetQuery = useQuery({
     queryKey: sheetKey,
-    queryFn: () => getMarks(examId, subjectId, armId).then(throwIfTransient),
-    enabled: !!examId && !!subjectId && !!armId,
+    queryFn: () => (exam ? getMarks("academicReport", exam, subjectId, armId) : Promise.reject(new Error("no exam"))).then(throwIfTransient),
+    enabled: !!exam && !!subjectId && !!armId,
     // A background refetch must never wipe unsaved entries.
     refetchOnWindowFocus: false,
   });
@@ -122,7 +123,7 @@ export function AcademicReportScreen() {
     if (!sheet || dirtyIds.length === 0) return;
     setSaving(true);
     setSaveError(null);
-    const result = await saveMarks(sheet.exam.id, {
+    const result = await saveMarks("academicReport", sheet.exam, {
       subject_id: sheet.subject_id,
       class_arm_id: sheet.class_arm_id,
       rows: dirtyIds.map((id) => {

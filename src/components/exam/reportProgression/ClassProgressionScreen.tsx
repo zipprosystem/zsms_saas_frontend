@@ -289,7 +289,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         {data ? <p className="text-sm text-text-secondary">{k("class.subtitle", { term: data.term_name, point: k(`points.${point}`) })}</p> : null}
       </div>
 
-      <MockActingAsPicker value={actingAs} onChange={setActingAs} />
+      <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={setActingAs} />
 
       {data?.subject_scoped ? <Notice>{data.can_manage ? k("class.mixedScope") : k("class.subjectScope")}</Notice> : null}
 

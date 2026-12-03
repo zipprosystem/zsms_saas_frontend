@@ -1,4 +1,4 @@
-import type { AssessmentMode, ComponentCategory } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
+import type { AssessmentMode, AssessmentStructure, ComponentCategory } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 
 /**
  * Exam module types — Stage 1b (raw marks entry). Field names follow the
@@ -10,7 +10,8 @@ import type { AssessmentMode, ComponentCategory } from "@/lib/setup/assessmentCo
 export type ExamKind = ComponentCategory;
 
 export type ExamYearOption = { id: string; name: string; is_current: boolean };
-export type ExamTermOption = { id: string; name: string };
+/** class_id: the class this term belongs to (live class terms) — absent = a year term every class shares (mock). */
+export type ExamTermOption = { id: string; name: string; class_id?: string };
 export type ExamArmOption = { id: string; name: string };
 /**
  * assessment_mode (FLAGGED, proposed): which entry screen the class uses —
@@ -135,6 +136,12 @@ export type SubjectMarksSheet = {
   class_arm_id: string;
   /** The structure in force for this class/subject, resolved by the backend. null = none configured. */
   assessment_structure_id: string | null;
+  /**
+   * Live: the structure itself, from the exam's frozen snapshot on the
+   * marks GET (the columns follow it, not today's Setup structure). Absent
+   * on the mock, where the screen looks assessment_structure_id up.
+   */
+  structure?: AssessmentStructure | null;
   /** false once the exam's cutoff has passed — the grid becomes read-only (PUT would 403). */
   entry_open: boolean;
   items: SubjectMarkRow[];
@@ -213,7 +220,7 @@ export type GradeMarkRow = Omit<SubjectMarkRow, "component_scores"> & {
   attainment_auto: boolean;
 };
 
-export type GradeMarksSheet = Omit<SubjectMarksSheet, "assessment_mode" | "items"> & {
+export type GradeMarksSheet = Omit<SubjectMarksSheet, "assessment_mode" | "items" | "structure"> & {
   assessment_mode: "grade_based";
   /** The class's "auto-fill attainment from Grade Book" setting. */
   auto_fill_attainment: boolean;

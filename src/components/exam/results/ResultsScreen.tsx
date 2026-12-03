@@ -80,7 +80,7 @@ export function ResultsScreen() {
         <h2 className="text-lg font-semibold text-text-primary">{t("exam.viewResults.title")}</h2>
         <p className="text-sm text-text-secondary">{t("exam.viewResults.subtitle")}</p>
       </div>
-      <MockActingAsPicker
+      <MockActingAsPicker domain="results"
         value={actingAs}
         onChange={(id) => {
           setActingAs(id);

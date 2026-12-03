@@ -9,7 +9,7 @@ import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { isDevBypassUnavailable, throwIfTransient, type CrudResult } from "@/lib/setup/crudTypes";
 import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
-import { examUsesMock, examQueryKeys, getEntryOptions, listExams } from "@/lib/exam/examApi";
+import { examUsesMock, examQueryKeys, getEntryOptions, listExams, type ExamDomain } from "@/lib/exam/examApi";
 import type { Exam } from "@/lib/exam/examTypes";
 import { getMockActingAs, mockActors, MOCK_ADMIN, setMockActingAs } from "@/lib/exam/mock/mockActingAs";
 
@@ -120,11 +120,15 @@ export function examOptionLabel(exam: Exam, t: Translate): string {
  * level is pre-selected. `withExam: false` (Results) drops the subject /
  * exam levels: no exam list is fetched and examId stays "".
  */
-/** The mock caller (acting-as picker), synced from localStorage after mount — it isn't readable during SSR. */
+/**
+ * The mock caller (acting-as picker), synced from localStorage after mount — it isn't readable during SSR.
+ * Always read: exam domains go live one at a time, so some screen is usually still on the mock. A live
+ * screen ignores it (its picker is hidden and the backend decides the caller).
+ */
 export function useMockActingAs() {
   const [actingAs, setActingAs] = useState<string>(MOCK_ADMIN);
   useEffect(() => {
-    if (examUsesMock("marks")) setActingAs(getMockActingAs());
+    setActingAs(getMockActingAs());
   }, []);
   const change = (id: string) => {
     setMockActingAs(id);
@@ -133,13 +137,14 @@ export function useMockActingAs() {
   return [actingAs, change] as const;
 }
 
-export function useExamEntryFilters(mode: AssessmentMode | null, { withExam = true }: { withExam?: boolean } = {}) {
+export function useExamEntryFilters(mode: AssessmentMode | null, { domain, withExam = true }: { domain: ExamDomain; withExam?: boolean }) {
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
   const [actingAs, setActingAs] = useMockActingAs();
 
+  // The domain is in every key: a live screen and a mock one never share cached ids.
   const optionsQuery = useQuery({
-    queryKey: [...examQueryKeys.entryOptions(selection.yearId || null), actingAs],
-    queryFn: () => getEntryOptions(selection.yearId || null).then(throwIfTransient),
+    queryKey: [...examQueryKeys.entryOptions(selection.yearId || null), domain, actingAs],
+    queryFn: () => getEntryOptions(selection.yearId || null, domain).then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
   const options = optionsQuery.data?.ok ? optionsQuery.data.data : null;
@@ -151,7 +156,8 @@ export function useExamEntryFilters(mode: AssessmentMode | null, { withExam = tr
   const classId = pick(classes, selection.classId);
   const arms = classes.find((cls) => cls.id === classId)?.arms ?? [];
   const armId = pick(arms, selection.armId);
-  const terms = options?.terms ?? [];
+  // Live terms belong to one class (class terms); mock terms are shared by every class.
+  const terms = (options?.terms ?? []).filter((term) => !term.class_id || term.class_id === classId);
   const termId = pick(terms, selection.termId);
   const subjects = (options?.subjects ?? [])
     .filter((subject) => subject.class_arm_id === armId)
@@ -160,8 +166,8 @@ export function useExamEntryFilters(mode: AssessmentMode | null, { withExam = tr
 
   // The class's ACTIVE exams on the Exam List — not listed (or still a draft) = not scoreable.
   const examsQuery = useQuery({
-    queryKey: examQueryKeys.exams(yearId, termId, classId),
-    queryFn: () => listExams(yearId, termId, classId).then(throwIfTransient),
+    queryKey: [...examQueryKeys.exams(yearId, termId, classId), domain],
+    queryFn: () => listExams(yearId, termId, classId, domain).then(throwIfTransient),
     enabled: withExam && !!yearId && !!termId && !!classId,
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
@@ -181,6 +187,7 @@ export function useExamEntryFilters(mode: AssessmentMode | null, { withExam = tr
   };
 
   return {
+    domain,
     withExam,
     /** The selected class's assessment_mode (null = not tagged). */
     classMode,
@@ -237,11 +244,11 @@ export function filterPreconditionNotice(filters: ExamEntryFilters, t: Translate
   return null;
 }
 
-/** The dev-only "acting as" picker — renders nothing when the module talks to the real backend. */
-export function MockActingAsPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+/** The dev-only "acting as" picker — renders nothing when the screen's domain talks to the real backend. */
+export function MockActingAsPicker({ domain, value, onChange }: { domain: ExamDomain; value: string; onChange: (id: string) => void }) {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.marks.${key}`, values);
-  if (!examUsesMock("marks")) return null;
+  if (!examUsesMock(domain)) return null;
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-dashed border-border bg-surface p-4 sm:flex-row sm:items-end sm:gap-4">
       <div className="w-full sm:max-w-xs">
@@ -278,7 +285,7 @@ export function ExamEntryFilterBar({
 
   return (
     <>
-      <MockActingAsPicker value={filters.actingAs} onChange={onActorChange} />
+      <MockActingAsPicker domain={filters.domain} value={filters.actingAs} onChange={onActorChange} />
 
       <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${withExam ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-4"}`}>
         <SelectField

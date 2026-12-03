@@ -10,7 +10,7 @@ import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { throwIfTransient } from "@/lib/setup/crudTypes";
 import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import { allLeaves, examMarkColumns, shownTotal } from "@/lib/exam/markColumns";
-import { examQueryKeys, getMarks, saveMarks } from "@/lib/exam/examApi";
+import { examQueryKeys, examUsesMock, getMarks, saveMarks } from "@/lib/exam/examApi";
 import type { SubjectMarksSheet } from "@/lib/exam/examTypes";
 import { MarksGrid } from "@/components/exam/MarksGrid";
 import { ACADEMIC_REPORT_HREF } from "@/components/exam/examTabsConfig";
@@ -40,15 +40,17 @@ import {
  * Scope: the filter options come back already cut to the caller's
  * effective_scope (admin = everything; a teacher = their assigned
  * subject/arm pairs), and the first option at each level is pre-selected.
- * MOCK until the backend ships — see examApi.ts.
+ * LIVE on erp/exams/:id/marks (EXAM_LIVE.marks; contract in examApi.ts,
+ * "LIVE MARKS"); the dev bypass uses the mock.
  */
 export function ManageExamResultScreen() {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.marks.${key}`, values);
   const { showToast } = useToast();
   const queryClient = useQueryClient();
-  const filters = useExamEntryFilters("component_based");
+  const filters = useExamEntryFilters("component_based", { domain: "marks" });
   const { examId, subjectId, armId, actingAs } = filters;
+  const exam = filters.exams.find((item) => item.id === examId) ?? null;
 
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<Draft>({});
@@ -56,17 +58,19 @@ export function ManageExamResultScreen() {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // --- Structure + marks ----------------------------------------------------
+  // Mock only: the sheet names its structure by id. Live sheets carry the exam's frozen structure inline.
   const structuresQuery = useQuery({
     queryKey: assessmentStructuresService.queryKey,
     queryFn: () => assessmentStructuresService.list().then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
+    enabled: examUsesMock("marks"),
   });
 
   const sheetKey = [...examQueryKeys.marks(examId, subjectId, armId), actingAs];
   const sheetQuery = useQuery({
     queryKey: sheetKey,
-    queryFn: () => getMarks(examId, subjectId, armId).then(throwIfTransient),
-    enabled: !!examId && !!subjectId && !!armId,
+    queryFn: () => (exam ? getMarks("marks", exam, subjectId, armId) : Promise.reject(new Error("no exam"))).then(throwIfTransient),
+    enabled: !!exam && !!subjectId && !!armId,
     // A background refetch must never wipe unsaved typing.
     refetchOnWindowFocus: false,
   });
@@ -75,9 +79,11 @@ export function ManageExamResultScreen() {
   const sheet: SubjectMarksSheet | null = loaded?.assessment_mode === "component_based" ? loaded : null;
 
   const structure =
-    sheet?.assessment_structure_id && structuresQuery.data?.ok
-      ? (structuresQuery.data.data.find((item) => item.id === sheet.assessment_structure_id) ?? null)
-      : null;
+    sheet?.structure !== undefined
+      ? sheet.structure
+      : sheet?.assessment_structure_id && structuresQuery.data?.ok
+        ? (structuresQuery.data.data.find((item) => item.id === sheet.assessment_structure_id) ?? null)
+        : null;
   const groups = useMemo(
     () => (structure && sheet ? examMarkColumns(structure, sheet.exam) : []),
     [structure, sheet],
@@ -117,7 +123,7 @@ export function ManageExamResultScreen() {
     if (!sheet || dirtyIds.length === 0 || invalidCount > 0) return;
     setSaving(true);
     setSaveError(null);
-    const result = await saveMarks(sheet.exam.id, {
+    const result = await saveMarks("marks", sheet.exam, {
       subject_id: sheet.subject_id,
       class_arm_id: sheet.class_arm_id,
       rows: dirtyIds.map((id) => toMarkInput(id, draft[id], leaves)),
@@ -151,7 +157,7 @@ export function ManageExamResultScreen() {
   let body: ReactNode = filterPreconditionNotice(filters, t, otherScreen);
   if (body) {
     // A filter-level notice wins.
-  } else if (sheetQuery.isPending || structuresQuery.isPending) {
+  } else if (sheetQuery.isPending || (structuresQuery.isPending && structuresQuery.fetchStatus !== "idle")) {
     body = <Notice>{k("loading")}</Notice>;
   } else if (gradeBased) {
     body = <Notice tone="warning">{otherScreen}</Notice>;
