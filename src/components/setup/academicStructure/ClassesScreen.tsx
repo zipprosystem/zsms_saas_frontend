@@ -268,7 +268,8 @@ function ClassesTable({ yearId }: { yearId: string }) {
         } else if (Number.isNaN(Number(data.minimum_age_years)) || Number(data.minimum_age_years) < 0) {
           errors.minimum_age_years = t("setup.classes.errors.minimumAgeInvalid");
         }
-        if (data.level.trim() && (Number.isNaN(Number(data.level)) || Number(data.level) < 0)) {
+        // Optional; when given, a whole number 1–20 (the backend's range).
+        if (data.level.trim() && !(Number.isInteger(Number(data.level)) && Number(data.level) >= 1 && Number(data.level) <= 20)) {
           errors.level = t("setup.classes.errors.levelInvalid");
         }
         return errors;
@@ -367,6 +368,8 @@ function ClassesTable({ yearId }: { yearId: string }) {
               placeholder={t("setup.classes.fields.shortName.placeholder")}
               value={data.short_name}
               onChange={(event) => onChange({ short_name: event.target.value })}
+              hasError={!!errors.short_name}
+              error={errors.short_name}
             />
             <InputField
               id="class-level"
@@ -397,6 +400,8 @@ function ClassesTable({ yearId }: { yearId: string }) {
             placeholder={t("setup.classes.fields.description.placeholder")}
             value={data.description}
             onChange={(event) => onChange({ description: event.target.value })}
+            hasError={!!errors.description}
+            error={errors.description}
           />
 
           <SelectField
@@ -405,6 +410,8 @@ function ClassesTable({ yearId }: { yearId: string }) {
             value={data.fee_id}
             onChange={(event) => onChange({ fee_id: event.target.value })}
             disabled={fees.status === "loading"}
+            hasError={!!errors.fee_id}
+            error={errors.fee_id}
           >
             {fees.status === "loading" ? (
               <option value="">{t("setup.classes.fields.fee.loading")}</option>

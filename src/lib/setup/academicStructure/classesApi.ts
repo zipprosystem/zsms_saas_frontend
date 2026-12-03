@@ -40,11 +40,23 @@ import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
  * award_bodies[]. Screens resolve names client-side from the already-
  * fetched School Types list.
  *
+ * Optional fields (backend academics.validator.ts, checked at 7e1ec0a):
+ *   level        z.number().int().min(1).max(20).optional() — create AND
+ *                update. NOT nullable: an empty Level is OMITTED (null
+ *                was rejected "level: Expected number, received null").
+ *                FLAGGED: there's no way to clear a saved level — an
+ *                edit that empties it omits the key, so the old level stays.
+ *   short_name, description, fee_id   .nullable().optional() — null is
+ *                accepted and is how an edit clears them, so they keep
+ *                sending null when empty.
+ *   minimum_age_years   required on create (int 0–25).
+ *
  * Error codes: DUPLICATE_NAME -> `name` field. SCHOOL_TYPE_NOT_FOUND ->
  * `school_type_id` field. CLASS_HAS_SECTIONS (409, delete) -> conflict,
  * item NOT removed locally, backend message surfaced as-is.
- * CLASS_NOT_FOUND -> conflict (stale row). VALIDATION_ERROR -> general
- * banner. Any other/missing code falls back to plain status-code
+ * CLASS_NOT_FOUND -> conflict (stale row). VALIDATION_ERROR -> each
+ * "field: message" part lands on that form field; anything not
+ * attributable to a form field -> the banner with the backend's text. Any other/missing code falls back to plain status-code
  * classification, same defensive pattern as Award Bodies/School Types.
  */
 export type SchoolClass = {
@@ -75,6 +87,30 @@ export type ClassCreateInput = {
 
 export type ClassUpdateInput = ClassCreateInput;
 
+/** The wire body: an empty level is omitted (the backend accepts no null for it). */
+function toWire(data: ClassCreateInput): Record<string, unknown> {
+  const { level, ...rest } = data;
+  return level === null ? rest : { ...rest, level };
+}
+
+/** The form's field keys — a VALIDATION_ERROR naming one of these is shown on that field. */
+const FORM_FIELDS = new Set(["school_type_id", "name", "level", "duration", "short_name", "minimum_age_years", "description", "fee_id"]);
+
+/**
+ * A Zod VALIDATION_ERROR message ("level: Expected number, received null;
+ * name: …") as field errors — null when any part isn't a form field.
+ */
+function fieldErrorsFrom(message: string | null): Array<{ field: string; message: string }> | null {
+  if (!message) return null;
+  const errors: Array<{ field: string; message: string }> = [];
+  for (const part of message.split("; ")) {
+    const match = /^([a-z_]+): (.+)$/.exec(part.trim());
+    if (!match || !FORM_FIELDS.has(match[1])) return null;
+    errors.push({ field: match[1], message: match[2] });
+  }
+  return errors.length > 0 ? errors : null;
+}
+
 async function parseBody(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
@@ -98,7 +134,9 @@ function toResult<T>(response: Response, body: unknown): CrudResult<T> {
   if (code === "FORBIDDEN" || code === "UNAUTHORIZED") {
     return { ok: false, kind: "forbidden", message: message ?? undefined };
   }
-  if (code === "VALIDATION_ERROR") {
+  if (code === "VALIDATION_ERROR" || (!code && response.status === 422)) {
+    const fieldErrors = fieldErrorsFrom(message);
+    if (fieldErrors) return { ok: false, kind: "validation", errors: fieldErrors };
     return { ok: false, kind: "server", message: message ?? undefined, status: response.status };
   }
 
@@ -156,7 +194,7 @@ export function createClassesService(
     try {
       response = await apiFetch(BASE_PATH, {
         method: "POST",
-        body: JSON.stringify({ ...data, academic_year_id: yearId }),
+        body: JSON.stringify({ ...toWire(data), academic_year_id: yearId }),
       });
     } catch {
       return { ok: false, kind: "network" };
@@ -178,7 +216,7 @@ export function createClassesService(
     try {
       response = await apiFetch(`${BASE_PATH}/${encodeURIComponent(id)}`, {
         method: "PUT",
-        body: JSON.stringify(data),
+        body: JSON.stringify(toWire(data)),
       });
     } catch {
       return { ok: false, kind: "network" };
