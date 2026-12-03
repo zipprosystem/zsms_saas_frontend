@@ -5,31 +5,32 @@ import { DURATION_MAX_MINUTES, DURATION_MIN_MINUTES, scheduledOnly, scheduleErro
 import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import { schoolTypesService } from "@/lib/setup/academicStructure/schoolTypesApi";
 import { SEED_ARM_SUBJECTS, SEED_CLASS_SCHOOL_TYPE, SEED_CLASSES, SEED_EXAM_CLOSES_ON, SEED_SUBJECTS, SEED_YEARS, seedTerms, termNumber, yearOfTerm } from "@/lib/exam/mock/examMockSeeds";
-import { isGradeClass, pickClassStructure, readStore, writeStore } from "@/lib/exam/mock/examMockStore";
+import { isGradeClass, loadGradeMarks, loadMarks, pickClassStructure, readStore, writeStore } from "@/lib/exam/mock/examMockStore";
 import { getMockActingAs, MOCK_ADMIN } from "@/lib/exam/mock/mockActingAs";
 
 /**
- * MOCK Exam List (contract in examApi.ts). Compute-on-read: every class
+ * MOCK Exam List (contract in examListApi.ts). Compute-on-read: every class
  * gets its term's exams DERIVED from defaults at read time — never stored —
  * so auto-create can't fall out of step with the assessment structures:
  *   - General: one exam per component of the class's structure (CA 1,
  *     CA 2, Exam…), CA before Exam, named after the component.
  *   - British: 1A (Progress) and 1B (Full).
- * Stored in localStorage: admin edits to an auto exam (overrides by id)
- * and manually created exams (drafts until completed). Every mock read of an exam goes
+ * Stored in localStorage: admin edits to an auto exam (overrides by id),
+ * manually created exams (drafts until completed) and deleted exam ids. Every mock read of an exam goes
  * through examIndex(), so the entry screens, results, report cards and
  * broadsheets all see the same list.
  */
 
 const STORE_KEY = "zsms.mockExam.examList.v1";
 
-type StoredList = { overrides: Record<string, Partial<Exam>>; manual: Exam[] };
+type StoredList = { overrides: Record<string, Partial<Exam>>; manual: Exam[]; deleted: string[] };
 
 function loadStore(): StoredList {
   const raw = readStore<unknown>(STORE_KEY);
   const overrides = raw.overrides && typeof raw.overrides === "object" ? (raw.overrides as StoredList["overrides"]) : {};
   const manual = Array.isArray(raw.manual) ? (raw.manual as Exam[]) : [];
-  return { overrides, manual };
+  const deleted = Array.isArray(raw.deleted) ? raw.deleted.filter((id): id is string => typeof id === "string") : [];
+  return { overrides, manual, deleted };
 }
 
 function saveStore(store: StoredList): void {
@@ -121,10 +122,11 @@ export async function examIndex(): Promise<ExamIndex> {
     const schedule = Array.isArray(edited.schedule) ? edited.schedule.filter((entry) => typeof entry?.subject_id === "string") : [];
     return { ...edited, schedule };
   };
+  const deleted = new Set(store.deleted);
   const rows: Ordered[] = [
     ...autoExams(structures).map(({ exam, order }) => ({ exam: withEdits(exam), order })),
     ...store.manual.map((exam, index) => ({ exam: withEdits(exam), order: 100 + index })),
-  ];
+  ].filter((row) => !deleted.has(row.exam.id));
   const classOrder = new Map(SEED_CLASSES.map((cls, index) => [cls.id, index]));
   rows.sort(
     (a, b) =>
@@ -436,6 +438,19 @@ function completeExam(index: ExamIndex, examId: string): WireResponse {
   return ok(exam.status === "active" ? exam : writeExam(exam, { status: "active" }));
 }
 
+/** DELETE erp/exams/:id — refused (409 exam_has_marks) once any mark is stored for it. */
+function deleteExam(index: ExamIndex, examId: string): WireResponse {
+  if (getMockActingAs() !== MOCK_ADMIN) return fail(403, "FORBIDDEN", "Only an admin can manage the Exam List.");
+  const exam = index.byId(examId);
+  if (!exam) return fail(404, "EXAM_NOT_FOUND", "Exam not found");
+  const prefix = `${exam.id}|`;
+  const hasMarks = [loadMarks(), loadGradeMarks()].some((marks) => Object.keys(marks).some((key) => key.startsWith(prefix)));
+  if (hasMarks) return fail(409, "exam_has_marks", "This exam has marks and cannot be deleted");
+  const store = loadStore();
+  saveStore({ ...store, manual: store.manual.filter((item) => item.id !== exam.id), deleted: exam.is_auto ? [...store.deleted, exam.id] : store.deleted });
+  return ok({ deleted: true });
+}
+
 /** The Exam List endpoints; null when the path isn't one of them. */
 export async function handleExamList(method: string, path: string, query: URLSearchParams, payload: unknown): Promise<WireResponse | null> {
   if (path === "erp/exams" && method === "GET") return listExams(await examIndex(), query);
@@ -448,5 +463,6 @@ export async function handleExamList(method: string, path: string, query: URLSea
   if (schedule && method === "PUT") return saveSchedule(await examIndex(), decodeURIComponent(schedule[1]), payload);
   const match = path.match(/^erp\/exams\/([^/]+)$/);
   if (match && method === "PUT") return updateExam(await examIndex(), decodeURIComponent(match[1]), payload);
+  if (match && method === "DELETE") return deleteExam(await examIndex(), decodeURIComponent(match[1]));
   return null;
 }

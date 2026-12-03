@@ -10,22 +10,26 @@ import { DateField } from "@/components/ui/DateField";
 import { SelectField } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { CheckIcon } from "@/components/icons/CheckIcon";
+import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
 import { failureMessage, useMockActingAs } from "@/components/exam/examEntryShared";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { getSchoolSettings, SETTINGS_QUERY_KEY, throwIfTransientSettings } from "@/lib/settings/settingsApi";
 import { throwIfTransient, type CrudResult } from "@/lib/setup/crudTypes";
+import { examQueryKeys } from "@/lib/exam/examApi";
 import {
   completeExam,
   createExam,
-  examQueryKeys,
-  getEntryOptions,
+  deleteExam,
   getExamFormOptions,
+  getExamListYear,
+  getExamYears,
   saveExamSchedule,
+  termsOfClass,
   updateExam,
   type ExamFormComponent,
   type ExamFormSubject,
   type ExamInput,
-} from "@/lib/exam/examApi";
+} from "@/lib/exam/examListApi";
 import type { Exam, ExamKind, ExamScheduleEntry, ReportVariant } from "@/lib/exam/examTypes";
 import {
   autoGenerate,
@@ -62,8 +66,13 @@ type FormState = {
 
 type Errors = Partial<Record<keyof FormState | "form", string>>;
 
-/** Server field names -> the form's (component_ids is the form's component_id). */
-const FIELD_OF: Record<string, keyof FormState> = { component_ids: "component_id" };
+/** Server field names -> the form's (mock: component_ids; live: exam_title, kind, assessment_component_id). */
+const FIELD_OF: Record<string, keyof FormState> = {
+  component_ids: "component_id",
+  assessment_component_id: "component_id",
+  exam_title: "name",
+  kind: "category",
+};
 
 function formFromExam(exam: Exam): FormState {
   return {
@@ -105,7 +114,9 @@ export type ExamWizardProps = {
  *      range and a daily window. "Complete" saves it and makes a draft
  *      ACTIVE (scoreable); "Save & Close" keeps a draft a draft.
  * British vs General keys off the class's assessment_mode. Once an exam
- * exists, Session / Term / Class / category / component are locked.
+ * exists, Session / Term / Class / category / component are locked; it can
+ * be deleted until it holds marks (the backend refuses after: 409).
+ * Terms are per class on the backend, so the Term list follows the Class.
  */
 export function ExamWizard({ exam, classId, onClose }: ExamWizardProps) {
   const t = useTranslations();
@@ -126,14 +137,23 @@ export function ExamWizard({ exam, classId, onClose }: ExamWizardProps) {
   const [autoMessage, setAutoMessage] = useState<{ tone: "error" | "done"; text: string } | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleTried, setScheduleTried] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const locked = !!saved;
 
-  const optionsQuery = useQuery({
-    queryKey: [...examQueryKeys.entryOptions(form?.academic_year_id || null), actingAs],
-    queryFn: () => getEntryOptions(form?.academic_year_id || null).then(throwIfTransient),
+  const yearsQuery = useQuery({
+    queryKey: [...examQueryKeys.listYears(), actingAs],
+    queryFn: () => getExamYears().then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
-  const options = optionsQuery.data?.ok ? optionsQuery.data.data : null;
+  const years = yearsQuery.data?.ok ? yearsQuery.data.data : null;
+  const formYearId = form?.academic_year_id || years?.academic_year_id || "";
+  const yearQuery = useQuery({
+    queryKey: [...examQueryKeys.listYear(formYearId), actingAs],
+    queryFn: () => getExamListYear(formYearId).then(throwIfTransient),
+    enabled: !!formYearId,
+  });
+  const year = yearQuery.data?.ok ? yearQuery.data.data : null;
+  const classes = year?.classes ?? [];
 
   // A new exam's Duration starts at Settings' "Default exam duration" (else 60 min).
   const settingsQuery = useQuery({
@@ -144,15 +164,16 @@ export function ExamWizard({ exam, classId, onClose }: ExamWizardProps) {
   });
   const settingsDuration = settingsQuery.data?.ok ? settingsQuery.data.data.question_bank?.default_exam_duration_minutes : null;
 
-  // Create: start from the first term / the chosen (or first) class once the options are in.
+  // Create: start from the chosen (or first) class and its first term once the year is in.
+  const startClassId = classId && classes.some((cls) => cls.id === classId) ? classId : (classes[0]?.id ?? "");
   const current: FormState | null =
     form ??
-    (options
+    (years && year
       ? {
           category: "exam",
-          academic_year_id: options.academic_year_id,
-          term_id: options.terms[0]?.id ?? "",
-          class_id: classId && options.classes.some((cls) => cls.id === classId) ? classId : (options.classes[0]?.id ?? ""),
+          academic_year_id: year.academic_year_id,
+          term_id: termsOfClass(year.terms, startClassId)[0]?.id ?? "",
+          class_id: startClassId,
           report_variant: "full",
           component_id: "",
           name: "",
@@ -173,9 +194,17 @@ export function ExamWizard({ exam, classId, onClose }: ExamWizardProps) {
   });
   const formOptions = formOptionsQuery.data?.ok ? formOptionsQuery.data.data : null;
 
-  const classOption = options?.classes.find((cls) => cls.id === current?.class_id);
+  const classOption = classes.find((cls) => cls.id === current?.class_id);
   const british = (formOptions?.assessment_mode ?? classOption?.assessment_mode) === "grade_based";
-  const terms = options?.terms ?? [];
+  const terms = year && current ? termsOfClass(year.terms, current.class_id) : [];
+
+  /** A new class keeps the same term (by key) when it has one, else its first term. */
+  const changeClass = (nextClassId: string) => {
+    const nextTerms = year ? termsOfClass(year.terms, nextClassId) : [];
+    const key = year?.terms.find((term) => term.id === current?.term_id)?.key;
+    const term = nextTerms.find((item) => item.key === key) ?? nextTerms[0];
+    change({ class_id: nextClassId, term_id: term?.id ?? "", component_id: "" });
+  };
 
   // General: the components of the chosen category; taken ones (another exam this term) can't be picked.
   const taken = new Set(formOptions?.taken_component_ids ?? []);
@@ -248,7 +277,7 @@ export function ExamWizard({ exam, classId, onClose }: ExamWizardProps) {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: examQueryKeys.all });
 
   const saveMutation = useMutation({
-    mutationFn: (input: ExamInput) => (saved ? updateExam(saved.id, input) : createExam(input)),
+    mutationFn: (input: ExamInput) => (saved ? updateExam(saved, input) : createExam(input)),
     onSuccess: (result) => {
       if (!result.ok) {
         showFailure(result);
@@ -292,6 +321,25 @@ export function ExamWizard({ exam, classId, onClose }: ExamWizardProps) {
     onError: () => setScheduleError(k("errors.saveFailed")),
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteExam(id),
+    onSuccess: (result) => {
+      setConfirmDelete(false);
+      if (!result.ok) {
+        setStep(1);
+        setErrors({ form: failureMessage(result, t) ?? k("errors.deleteFailed") });
+        return;
+      }
+      refresh();
+      showToast(k("toast.deleted", { name: saved?.name ?? "" }));
+      onClose();
+    },
+    onError: () => {
+      setConfirmDelete(false);
+      setErrors({ form: k("errors.deleteFailed") });
+    },
+  });
+
   const subjects: ExamFormSubject[] = formOptions?.subjects ?? [];
   const rows: ExamScheduleEntry[] = subjects.map((subject) => entries[subject.id] ?? { subject_id: subject.id, date: null, start_time: null, end_time: null });
   const rowErrors = saved ? scheduleErrors(rows, saved.start_date, saved.end_date) : {};
@@ -333,303 +381,325 @@ export function ExamWizard({ exam, classId, onClose }: ExamWizardProps) {
     saveMutation.mutate(toInput(current));
   };
 
-  const busy = saveMutation.isPending || finishMutation.isPending;
+  const busy = saveMutation.isPending || finishMutation.isPending || deleteMutation.isPending;
   const isDraft = saved?.status === "draft";
   const title = exam ? k("titleEdit", { name: exam.name }) : k("titleCreate");
 
   return (
-    <WideModal
-      isOpen
-      onClose={onClose}
-      title={title}
-      subtitle={k("subtitle")}
-      footer={
-        <>
-          <div>
-            {step === 2 ? (
-              <Button type="button" variant="secondary" onClick={() => setStep(1)} disabled={busy} className="px-4 text-sm">
-                {k("back")}
-              </Button>
-            ) : null}
-          </div>
-          {step === 1 ? (
-            <Button type="button" onClick={submitStep1} disabled={busy || !current} className="px-4 text-sm">
-              {saveMutation.isPending ? t("common.saving") : k("saveContinue")}
-            </Button>
-          ) : (
-            <div className="flex flex-wrap justify-end gap-2">
-              {isDraft ? (
-                <Button type="button" variant="secondary" onClick={() => finish(false)} disabled={busy || !saved} className="px-4 text-sm">
-                  {k("saveClose")}
+    <>
+      <WideModal
+        isOpen
+        onClose={onClose}
+        title={title}
+        subtitle={k("subtitle")}
+        footer={
+          <>
+            <div>
+              {step === 2 ? (
+                <Button type="button" variant="secondary" onClick={() => setStep(1)} disabled={busy} className="px-4 text-sm">
+                  {k("back")}
+                </Button>
+              ) : saved ? (
+                <Button type="button" variant="secondary" onClick={() => setConfirmDelete(true)} disabled={busy} className="px-4 text-sm text-error">
+                  {k("delete")}
                 </Button>
               ) : null}
-              <Button type="button" onClick={() => finish(isDraft)} disabled={busy || !saved} className="px-4 text-sm">
-                {finishMutation.isPending ? t("common.saving") : isDraft ? k("complete") : k("save")}
-              </Button>
             </div>
-          )}
-        </>
-      }
-    >
-      <div className="flex min-w-0 flex-col gap-6">
-        <Stepper step={step} labels={[k("steps.details"), k("steps.schedule")]} />
+            {step === 1 ? (
+              <Button type="button" onClick={submitStep1} disabled={busy || !current} className="px-4 text-sm">
+                {saveMutation.isPending ? t("common.saving") : k("saveContinue")}
+              </Button>
+            ) : (
+              <div className="flex flex-wrap justify-end gap-2">
+                {isDraft ? (
+                  <Button type="button" variant="secondary" onClick={() => finish(false)} disabled={busy || !saved} className="px-4 text-sm">
+                    {k("saveClose")}
+                  </Button>
+                ) : null}
+                <Button type="button" onClick={() => finish(isDraft)} disabled={busy || !saved} className="px-4 text-sm">
+                  {finishMutation.isPending ? t("common.saving") : isDraft ? k("complete") : k("save")}
+                </Button>
+              </div>
+            )}
+          </>
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-6">
+          <Stepper step={step} labels={[k("steps.details"), k("steps.schedule")]} />
 
-        {!current ? (
-          <p className="text-sm text-text-muted">{optionsQuery.isPending ? k("loading") : (failureMessage(optionsQuery.data, t) ?? k("errors.loadFailed"))}</p>
-        ) : step === 1 ? (
-          <>
-            {errors.form ? (
-              <p role="alert" className="rounded-md border border-error bg-surface px-3 py-2 text-sm text-error">
-                {errors.form}
-              </p>
-            ) : null}
+          {!current ? (
+            <p className="text-sm text-text-muted">
+              {yearsQuery.isPending || (yearQuery.isPending && yearQuery.fetchStatus !== "idle")
+                ? k("loading")
+                : (failureMessage(years ? yearQuery.data : yearsQuery.data, t) ?? k("errors.loadFailed"))}
+            </p>
+          ) : step === 1 ? (
+            <>
+              {errors.form ? (
+                <p role="alert" className="rounded-md border border-error bg-surface px-3 py-2 text-sm text-error">
+                  {errors.form}
+                </p>
+              ) : null}
 
-            <Section title={k("sections.basic")} subtitle={k("sections.basicHelp")}>
-              <fieldset className="flex flex-col gap-2" disabled={locked}>
-                <legend className="mb-2 text-sm font-medium text-text-primary">{k("fields.category")}</legend>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {(["exam", "ca"] as const).map((category) => (
-                    <CategoryTile key={category} selected={current.category === category} disabled={locked} onSelect={() => setCategory(category)}>
-                      {t(`exam.list.category.${category}`)}
-                    </CategoryTile>
-                  ))}
-                </div>
-                {locked ? <p className="text-xs text-text-muted">{k("lockedHelp")}</p> : null}
-              </fieldset>
+              <Section title={k("sections.basic")} subtitle={k("sections.basicHelp")}>
+                <fieldset className="flex flex-col gap-2" disabled={locked}>
+                  <legend className="mb-2 text-sm font-medium text-text-primary">{k("fields.category")}</legend>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {(["exam", "ca"] as const).map((category) => (
+                      <CategoryTile key={category} selected={current.category === category} disabled={locked} onSelect={() => setCategory(category)}>
+                        {t(`exam.list.category.${category}`)}
+                      </CategoryTile>
+                    ))}
+                  </div>
+                  {locked ? <p className="text-xs text-text-muted">{k("lockedHelp")}</p> : null}
+                </fieldset>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <SelectField
-                  id="exam-wizard-session"
-                  label={k("fields.session")}
-                  value={current.academic_year_id}
-                  disabled={locked}
-                  onChange={(event) => change({ academic_year_id: event.target.value, term_id: "", class_id: "", component_id: "" })}
-                >
-                  {(options?.years ?? []).map((year) => (
-                    <option key={year.id} value={year.id}>
-                      {year.name}
-                    </option>
-                  ))}
-                </SelectField>
-                <SelectField
-                  id="exam-wizard-term"
-                  label={k("fields.term")}
-                  value={current.term_id}
-                  disabled={locked}
-                  hasError={!!errors.term_id}
-                  error={errors.term_id}
-                  onChange={(event) => change({ term_id: event.target.value, component_id: "" })}
-                >
-                  <option value="">{k("fields.termPlaceholder")}</option>
-                  {terms.map((term) => (
-                    <option key={term.id} value={term.id}>
-                      {term.name}
-                    </option>
-                  ))}
-                </SelectField>
-                <SelectField
-                  id="exam-wizard-class"
-                  label={k("fields.class")}
-                  value={current.class_id}
-                  disabled={locked}
-                  hasError={!!errors.class_id}
-                  error={errors.class_id}
-                  onChange={(event) => change({ class_id: event.target.value, component_id: "" })}
-                >
-                  <option value="">{k("fields.classPlaceholder")}</option>
-                  {(options?.classes ?? []).map((cls) => (
-                    <option key={cls.id} value={cls.id}>
-                      {cls.name}
-                    </option>
-                  ))}
-                </SelectField>
-                {british ? (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <SelectField
-                    id="exam-wizard-report-type"
-                    label={k("fields.reportType")}
-                    value={current.report_variant}
-                    hasError={!!errors.report_variant}
-                    error={errors.report_variant}
-                    onChange={(event) => {
-                      setVariantTouched(true);
-                      change({ report_variant: event.target.value as ReportVariant });
-                    }}
+                    id="exam-wizard-session"
+                    label={k("fields.session")}
+                    value={current.academic_year_id}
+                    disabled={locked}
+                    onChange={(event) => change({ academic_year_id: event.target.value, term_id: "", class_id: "", component_id: "" })}
                   >
-                    <option value="progress">{k("reportType.progress")}</option>
-                    <option value="full">{k("reportType.full")}</option>
-                  </SelectField>
-                ) : (
-                  <SelectField
-                    id="exam-wizard-component"
-                    label={k("fields.component")}
-                    value={componentId}
-                    disabled={locked || freeComponents.length === 0}
-                    hasError={!!errors.component_id}
-                    error={errors.component_id}
-                    onChange={(event) => change({ component_id: event.target.value })}
-                  >
-                    {freeComponents.length === 0 ? <option value="">{k("fields.componentNone")}</option> : null}
-                    {freeComponents.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {k("fields.componentOption", { name: item.name, max: item.max })}
+                    {(years?.years ?? []).map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}
                       </option>
                     ))}
                   </SelectField>
-                )}
-              </div>
-              {!british && current.class_id && formOptions && freeComponents.length === 0 ? (
-                <p className="text-xs text-text-muted">{k("componentsTaken", { category: t(`exam.list.category.${current.category}`) })}</p>
-              ) : null}
+                  <SelectField
+                    id="exam-wizard-term"
+                    label={k("fields.term")}
+                    value={current.term_id}
+                    disabled={locked}
+                    hasError={!!errors.term_id}
+                    error={errors.term_id}
+                    onChange={(event) => change({ term_id: event.target.value, component_id: "" })}
+                  >
+                    <option value="">{k("fields.termPlaceholder")}</option>
+                    {terms.map((term) => (
+                      <option key={term.id} value={term.id}>
+                        {term.name}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <SelectField
+                    id="exam-wizard-class"
+                    label={k("fields.class")}
+                    value={current.class_id}
+                    disabled={locked}
+                    hasError={!!errors.class_id}
+                    error={errors.class_id}
+                    onChange={(event) => changeClass(event.target.value)}
+                  >
+                    <option value="">{k("fields.classPlaceholder")}</option>
+                    {classes.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name}
+                      </option>
+                    ))}
+                  </SelectField>
+                  {british ? (
+                    <SelectField
+                      id="exam-wizard-report-type"
+                      label={k("fields.reportType")}
+                      value={current.report_variant}
+                      hasError={!!errors.report_variant}
+                      error={errors.report_variant}
+                      onChange={(event) => {
+                        setVariantTouched(true);
+                        change({ report_variant: event.target.value as ReportVariant });
+                      }}
+                    >
+                      <option value="progress">{k("reportType.progress")}</option>
+                      <option value="full">{k("reportType.full")}</option>
+                    </SelectField>
+                  ) : (
+                    <SelectField
+                      id="exam-wizard-component"
+                      label={k("fields.component")}
+                      value={componentId}
+                      disabled={locked || freeComponents.length === 0}
+                      hasError={!!errors.component_id}
+                      error={errors.component_id}
+                      onChange={(event) => change({ component_id: event.target.value })}
+                    >
+                      {freeComponents.length === 0 ? <option value="">{k("fields.componentNone")}</option> : null}
+                      {freeComponents.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.max === null ? item.name : k("fields.componentOption", { name: item.name, max: item.max })}
+                        </option>
+                      ))}
+                    </SelectField>
+                  )}
+                </div>
+                {!british && current.class_id && formOptions && freeComponents.length === 0 ? (
+                  <p className="text-xs text-text-muted">{k("componentsTaken", { category: t(`exam.list.category.${current.category}`) })}</p>
+                ) : null}
 
-              <div className="flex flex-col gap-1.5">
-                <InputField
-                  id="exam-wizard-name"
-                  label={k("fields.name")}
-                  placeholder={k("fields.namePlaceholder")}
-                  value={name}
-                  maxLength={NAME_MAX}
-                  hasError={!!errors.name}
-                  error={errors.name}
-                  onChange={(event) => {
-                    setNameTouched(true);
-                    change({ name: event.target.value });
-                  }}
-                />
-                <p className="text-xs text-text-muted">{k("fields.nameHelp")}</p>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <InputField
-                  id="exam-wizard-result-title"
-                  label={k("fields.resultTitle")}
-                  placeholder={k("fields.resultTitlePlaceholder")}
-                  value={current.result_title}
-                  maxLength={RESULT_TITLE_MAX}
-                  hasError={!!errors.result_title}
-                  error={errors.result_title}
-                  onChange={(event) => change({ result_title: event.target.value })}
-                />
-                <p className="text-xs text-text-muted">{k("fields.resultTitleHelp")}</p>
-              </div>
-            </Section>
-
-            <Section title={k("sections.details")} subtitle={k("sections.detailsHelp")}>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <DateField
-                  id="exam-wizard-start"
-                  label={k("fields.startDate")}
-                  value={current.start_date}
-                  hasError={!!errors.start_date}
-                  error={errors.start_date}
-                  onChange={(event) => change({ start_date: event.target.value })}
-                />
-                <DateField
-                  id="exam-wizard-end"
-                  label={k("fields.endDate")}
-                  value={current.end_date}
-                  hasError={!!errors.end_date}
-                  error={errors.end_date}
-                  onChange={(event) => change({ end_date: event.target.value })}
-                />
                 <div className="flex flex-col gap-1.5">
                   <InputField
-                    id="exam-wizard-duration"
-                    type="number"
-                    inputMode="numeric"
-                    min={DURATION_MIN_MINUTES}
-                    max={DURATION_MAX_MINUTES}
-                    step={5}
-                    label={k("fields.duration")}
-                    placeholder={k("fields.durationPlaceholder")}
-                    value={current.duration_minutes}
-                    hasError={!!errors.duration_minutes}
-                    error={errors.duration_minutes}
-                    onChange={(event) => change({ duration_minutes: event.target.value })}
+                    id="exam-wizard-name"
+                    label={k("fields.name")}
+                    placeholder={k("fields.namePlaceholder")}
+                    value={name}
+                    maxLength={NAME_MAX}
+                    hasError={!!errors.name}
+                    error={errors.name}
+                    onChange={(event) => {
+                      setNameTouched(true);
+                      change({ name: event.target.value });
+                    }}
                   />
-                  <p className="text-xs text-text-muted">{k("fields.durationHelp")}</p>
+                  <p className="text-xs text-text-muted">{k("fields.nameHelp")}</p>
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <DateField
-                    id="exam-wizard-report-date"
-                    label={k("fields.reportDate")}
-                    value={current.report_date}
-                    hasError={!!errors.report_date}
-                    error={errors.report_date}
-                    onChange={(event) => change({ report_date: event.target.value })}
+                  <InputField
+                    id="exam-wizard-result-title"
+                    label={k("fields.resultTitle")}
+                    placeholder={k("fields.resultTitlePlaceholder")}
+                    value={current.result_title}
+                    maxLength={RESULT_TITLE_MAX}
+                    hasError={!!errors.result_title}
+                    error={errors.result_title}
+                    onChange={(event) => change({ result_title: event.target.value })}
                   />
-                  <p className="text-xs text-text-muted">{k("fields.reportDateHelp")}</p>
+                  <p className="text-xs text-text-muted">{k("fields.resultTitleHelp")}</p>
                 </div>
-              </div>
+              </Section>
 
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap gap-x-6 gap-y-2">
-                  <FlagCheckbox
-                    id="exam-wizard-gradebook"
-                    label={k("fields.gradebook")}
-                    checked={british ? current.show_grade_book : true}
-                    disabled={!british}
-                    onChange={(checked) => change({ show_grade_book: checked })}
+              <Section title={k("sections.details")} subtitle={k("sections.detailsHelp")}>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <DateField
+                    id="exam-wizard-start"
+                    label={k("fields.startDate")}
+                    value={current.start_date}
+                    hasError={!!errors.start_date}
+                    error={errors.start_date}
+                    onChange={(event) => change({ start_date: event.target.value })}
                   />
-                  <FlagCheckbox
-                    id="exam-wizard-tracking"
-                    label={k("fields.tracking")}
-                    checked={british ? current.show_va : true}
-                    disabled={!british}
-                    onChange={(checked) => change({ show_va: checked })}
+                  <DateField
+                    id="exam-wizard-end"
+                    label={k("fields.endDate")}
+                    value={current.end_date}
+                    hasError={!!errors.end_date}
+                    error={errors.end_date}
+                    onChange={(event) => change({ end_date: event.target.value })}
                   />
+                  <div className="flex flex-col gap-1.5">
+                    <InputField
+                      id="exam-wizard-duration"
+                      type="number"
+                      inputMode="numeric"
+                      min={DURATION_MIN_MINUTES}
+                      max={DURATION_MAX_MINUTES}
+                      step={5}
+                      label={k("fields.duration")}
+                      placeholder={k("fields.durationPlaceholder")}
+                      value={current.duration_minutes}
+                      hasError={!!errors.duration_minutes}
+                      error={errors.duration_minutes}
+                      onChange={(event) => change({ duration_minutes: event.target.value })}
+                    />
+                    <p className="text-xs text-text-muted">{k("fields.durationHelp")}</p>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <DateField
+                      id="exam-wizard-report-date"
+                      label={k("fields.reportDate")}
+                      value={current.report_date}
+                      hasError={!!errors.report_date}
+                      error={errors.report_date}
+                      onChange={(event) => change({ report_date: event.target.value })}
+                    />
+                    <p className="text-xs text-text-muted">{k("fields.reportDateHelp")}</p>
+                  </div>
                 </div>
-                <p className="text-xs text-text-muted">{british ? k("fields.flagsHelp") : k("fields.flagsBritishOnly")}</p>
-              </div>
+
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap gap-x-6 gap-y-2">
+                    <FlagCheckbox
+                      id="exam-wizard-gradebook"
+                      label={k("fields.gradebook")}
+                      checked={british ? current.show_grade_book : true}
+                      disabled={!british}
+                      onChange={(checked) => change({ show_grade_book: checked })}
+                    />
+                    <FlagCheckbox
+                      id="exam-wizard-tracking"
+                      label={k("fields.tracking")}
+                      checked={british ? current.show_va : true}
+                      disabled={!british}
+                      onChange={(checked) => change({ show_va: checked })}
+                    />
+                  </div>
+                  <p className="text-xs text-text-muted">{british ? k("fields.flagsHelp") : k("fields.flagsBritishOnly")}</p>
+                </div>
+              </Section>
+            </>
+          ) : (
+            <Section title={k("sections.schedule")} subtitle={k("sections.scheduleHelp")}>
+              {saved ? (
+                <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                  <Summary label={k("fields.name")} value={saved.name} />
+                  <Summary label={k("fields.class")} value={classes.find((cls) => cls.id === saved.class_id)?.name ?? "—"} />
+                  <Summary label={k("fields.term")} value={terms.find((term) => term.id === saved.term_id)?.name ?? "—"} />
+                  <Summary label={k("summary.dates")} value={saved.start_date ? `${saved.start_date} – ${saved.end_date ?? "…"}` : k("summary.noDates")} />
+                  <Summary label={k("fields.duration")} value={saved.duration_minutes ? k("summary.minutes", { n: saved.duration_minutes }) : k("summary.noDates")} />
+                  <Summary label={k("summary.status")} value={t(`exam.list.status.${saved.status}`)} />
+                </dl>
+              ) : null}
+              <p className="text-sm text-text-secondary">{isDraft ? k("scheduleDraft") : k("scheduleActive")}</p>
+              {scheduleError ? (
+                <p role="alert" className="rounded-md border border-error bg-surface px-3 py-2 text-sm text-error">
+                  {scheduleError}
+                </p>
+              ) : null}
+              {saved ? (
+                <>
+                  <AutoSchedulePanel
+                    settings={auto}
+                    min={saved.start_date}
+                    max={saved.end_date}
+                    durationMinutes={saved.duration_minutes}
+                    message={autoMessage}
+                    disabled={subjects.length === 0}
+                    onChange={(patch) => {
+                      setAuto((current) => ({ ...current, ...patch }));
+                      setAutoMessage(null);
+                    }}
+                    onGenerate={runAutoGenerate}
+                  />
+                  <TimetableEditor
+                    subjects={subjects}
+                    rows={rows}
+                    min={saved.start_date}
+                    max={saved.end_date}
+                    loading={formOptionsQuery.isPending}
+                    errors={scheduleTried ? rowErrors : {}}
+                    onChange={changeEntry}
+                    onClear={() => setEntries({})}
+                  />
+                </>
+              ) : null}
             </Section>
-          </>
-        ) : (
-          <Section title={k("sections.schedule")} subtitle={k("sections.scheduleHelp")}>
-            {saved ? (
-              <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                <Summary label={k("fields.name")} value={saved.name} />
-                <Summary label={k("fields.class")} value={options?.classes.find((cls) => cls.id === saved.class_id)?.name ?? "—"} />
-                <Summary label={k("fields.term")} value={terms.find((term) => term.id === saved.term_id)?.name ?? "—"} />
-                <Summary label={k("summary.dates")} value={saved.start_date ? `${saved.start_date} – ${saved.end_date ?? "…"}` : k("summary.noDates")} />
-                <Summary label={k("fields.duration")} value={saved.duration_minutes ? k("summary.minutes", { n: saved.duration_minutes }) : k("summary.noDates")} />
-                <Summary label={k("summary.status")} value={t(`exam.list.status.${saved.status}`)} />
-              </dl>
-            ) : null}
-            <p className="text-sm text-text-secondary">{isDraft ? k("scheduleDraft") : k("scheduleActive")}</p>
-            {scheduleError ? (
-              <p role="alert" className="rounded-md border border-error bg-surface px-3 py-2 text-sm text-error">
-                {scheduleError}
-              </p>
-            ) : null}
-            {saved ? (
-              <>
-                <AutoSchedulePanel
-                  settings={auto}
-                  min={saved.start_date}
-                  max={saved.end_date}
-                  durationMinutes={saved.duration_minutes}
-                  message={autoMessage}
-                  disabled={subjects.length === 0}
-                  onChange={(patch) => {
-                    setAuto((current) => ({ ...current, ...patch }));
-                    setAutoMessage(null);
-                  }}
-                  onGenerate={runAutoGenerate}
-                />
-                <TimetableEditor
-                  subjects={subjects}
-                  rows={rows}
-                  min={saved.start_date}
-                  max={saved.end_date}
-                  loading={formOptionsQuery.isPending}
-                  errors={scheduleTried ? rowErrors : {}}
-                  onChange={changeEntry}
-                  onClear={() => setEntries({})}
-                />
-              </>
-            ) : null}
-          </Section>
-        )}
-      </div>
-    </WideModal>
+          )}
+        </div>
+      </WideModal>
+      <ConfirmDialog
+        isOpen={confirmDelete}
+        title={k("confirmDelete.title")}
+        message={k("confirmDelete.message", { name: saved?.name ?? "" })}
+        confirmLabel={k("delete")}
+        isDangerous
+        isConfirming={deleteMutation.isPending}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          if (saved) deleteMutation.mutate(saved.id);
+        }}
+      />
+    </>
   );
 }
 

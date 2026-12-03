@@ -1,12 +1,14 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
 import type { TraitMasterKind } from "@/lib/setup/assessmentConfiguration/traitMastersApi";
+
+const examSend = examSender("reportProgression");
 
 /**
  * REPORT PROGRESSION — Stage 3: Psychomotor Skill / Affective Domain
  * ratings, student-wise (Figma 2499:352523 / 2499:352196). One modal per
  * kind on the student entry (View Details), General classes, EXAM point
- * only. Same transport / USE_MOCK as Exam.
+ * only. Same transport / EXAM_LIVE.reportProgression as Exam.
  *
  * Storage: the student's trait_assessment for the term (the same record
  * the Results traits panel and the report payload read): ratings keyed by

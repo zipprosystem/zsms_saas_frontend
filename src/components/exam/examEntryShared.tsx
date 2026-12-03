@@ -9,7 +9,7 @@ import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { isDevBypassUnavailable, throwIfTransient, type CrudResult } from "@/lib/setup/crudTypes";
 import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
-import { EXAM_USES_MOCK, examQueryKeys, getEntryOptions, listExams } from "@/lib/exam/examApi";
+import { examUsesMock, examQueryKeys, getEntryOptions, listExams } from "@/lib/exam/examApi";
 import type { Exam } from "@/lib/exam/examTypes";
 import { getMockActingAs, mockActors, MOCK_ADMIN, setMockActingAs } from "@/lib/exam/mock/mockActingAs";
 
@@ -124,7 +124,7 @@ export function examOptionLabel(exam: Exam, t: Translate): string {
 export function useMockActingAs() {
   const [actingAs, setActingAs] = useState<string>(MOCK_ADMIN);
   useEffect(() => {
-    if (EXAM_USES_MOCK) setActingAs(getMockActingAs());
+    if (examUsesMock("marks")) setActingAs(getMockActingAs());
   }, []);
   const change = (id: string) => {
     setMockActingAs(id);
@@ -241,7 +241,7 @@ export function filterPreconditionNotice(filters: ExamEntryFilters, t: Translate
 export function MockActingAsPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.marks.${key}`, values);
-  if (!EXAM_USES_MOCK) return null;
+  if (!examUsesMock("marks")) return null;
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-dashed border-border bg-surface p-4 sm:flex-row sm:items-end sm:gap-4">
       <div className="w-full sm:max-w-xs">

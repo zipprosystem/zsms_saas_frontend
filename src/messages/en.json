@@ -3384,10 +3384,16 @@
         "saveContinue": "Save & Continue",
         "complete": "Complete",
         "back": "Back",
+        "delete": "Delete exam",
+        "confirmDelete": {
+          "title": "Delete this exam?",
+          "message": "{name} and its timetable will be removed. An exam that already has marks can't be deleted."
+        },
         "toast": {
           "createdDraft": "{name} saved as a draft",
           "saved": "{name} saved",
-          "completed": "{name} is active"
+          "completed": "{name} is active",
+          "deleted": "{name} deleted"
         },
         "errors": {
           "termRequired": "Select a term.",
@@ -3397,7 +3403,8 @@
           "endBeforeStart": "The end date can't be before the start date.",
           "duration": "Enter whole minutes from {min} to {max}.",
           "saveFailed": "Couldn't save the exam. Try again.",
-          "loadFailed": "Couldn't load the form. Refresh to try again."
+          "loadFailed": "Couldn't load the form. Refresh to try again.",
+          "deleteFailed": "Couldn't delete the exam. Try again."
         }
       },
       "draftName": "{name} (Draft)",

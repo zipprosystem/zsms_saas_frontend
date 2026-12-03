@@ -3392,10 +3392,16 @@
         "saveContinue": "Enregistrer et continuer",
         "complete": "Terminer",
         "back": "Retour",
+        "delete": "Supprimer l'examen",
+        "confirmDelete": {
+          "title": "Supprimer cet examen ?",
+          "message": "{name} et son emploi du temps seront supprimés. Un examen qui a déjà des notes ne peut pas être supprimé."
+        },
         "toast": {
           "createdDraft": "{name} enregistré comme brouillon",
           "saved": "{name} enregistré",
-          "completed": "{name} est actif"
+          "completed": "{name} est actif",
+          "deleted": "{name} supprimé"
         },
         "errors": {
           "termRequired": "Choisissez un trimestre.",
@@ -3405,7 +3411,8 @@
           "endBeforeStart": "La date de fin ne peut pas précéder la date de début.",
           "duration": "Saisissez un nombre entier de minutes entre {min} et {max}.",
           "saveFailed": "Impossible d'enregistrer l'examen. Réessayez.",
-          "loadFailed": "Impossible de charger le formulaire. Actualisez pour réessayer."
+          "loadFailed": "Impossible de charger le formulaire. Actualisez pour réessayer.",
+          "deleteFailed": "Impossible de supprimer l'examen. Réessayez."
         }
       },
       "draftName": "{name} (brouillon)",
