@@ -1,3 +1,4 @@
+import { DEV_AUTH_BYPASS } from "@/lib/auth/authBridge";
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
 import {
   createMockCatalog,
@@ -13,26 +14,39 @@ import {
 } from "@/lib/setup/assessmentConfiguration/templateCatalog";
 
 /**
- * Result Templates catalog — MOCK until the backend ships it; flip
- * USE_MOCK to swap (nothing else changes, see templateCatalog.ts).
+ * Result Templates catalog — LIVE on erp/result-templates (backend
+ * src/modules/result-templates). Under DEV_AUTH_BYPASS there is no
+ * backend, so the localStorage mock below stands in (the exam mock and the
+ * dev School Types reference its fixed seed ids).
  *
- *   GET    erp/result-templates           -> { items, total, page, limit, has_more }
+ *   GET    erp/result-templates?page=&limit=&include_inactive=true
+ *                                         -> { items, total, page, limit, has_more }
+ *                                         (archived hidden unless include_inactive)
  *   POST   erp/result-templates           body: ResultTemplateWriteBody -> entity
- *   PUT    erp/result-templates/:id       body: ResultTemplateWriteBody -> entity
+ *   PUT    erp/result-templates/:id       partial body -> entity
  *                                         (is_default: true makes it THE default — the
  *                                         backend clears the previous one)
  *   DELETE erp/result-templates/:id       archives (status -> archived)
  *
- * Entity shape is the agreed mock contract: { id, template_key, name,
- * description, suited_for_label, status, is_default, preview_path,
- * layout_definition }. layout_definition is opaque for now (the layout
- * editor is out of scope). template_key and preview_path are
- * server-owned, never written: template_key is the backend's stable key
- * for a built-in template (nigerian_terminal, british_progress,
- * modern_generic, nigerian_primary, lela_blossom, white_pearl); null on a
- * school-created one.
+ * WIRING SCOPE: the catalog READ (School Type picker, report viewer),
+ * archive (DELETE) and set-default (partial PUT { is_default: true }) are
+ * reconciled with the backend. Create / edit are NOT (backend create
+ * requires layout_definition as a JSON object; PUT rejects null for it) —
+ * so on tenants the catalog screen hides Add New (`capabilities`), and
+ * create() / update() stay unused until the separate task.
+ *
+ * Backend entity: { id, key, name, description, suited_for_label,
+ * preview_image_file_id, preview_image, status, is_default,
+ * assessment_mode, assessment_structure_id } (+ layout_definition, an
+ * object, on GET :id). fromWire maps it onto the app shape below:
+ * key -> template_key (the stable key of a built-in template:
+ * nigerian_terminal, british_progress, modern_generic, nigerian_primary;
+ * lela_blossom / white_pearl once seeded; null on a school-created one);
+ * preview_path is derived from that key (the static previews in
+ * public/template-previews — the backend has none); a layout_definition
+ * object is kept as JSON text.
  */
-const USE_MOCK = true;
+const USE_MOCK = DEV_AUTH_BYPASS;
 
 export type ResultTemplate = {
   id: string;
@@ -62,18 +76,36 @@ export const resultTemplatesQueryKey = ["setup", "resultTemplates"] as const;
 const BASE_PATH = "erp/result-templates";
 const WRITABLE_FIELDS = ["name", "description", "suited_for_label", "status", "is_default", "layout_definition"] as const;
 
+/** The static preview each built-in template renders with (public/template-previews), by backend key. */
+const PREVIEW_PATH_BY_KEY: Record<string, string> = {
+  nigerian_terminal: "/template-previews/result-template-nigerian.html",
+  british_progress: "/template-previews/result-template-british.html",
+  modern_generic: "/template-previews/result-template-modern.html",
+  nigerian_primary: "/template-previews/result-template-primary.html",
+  lela_blossom: "/template-previews/result-template-lela.html",
+  white_pearl: "/template-previews/result-template-whitepearl.html",
+};
+
+function layoutFromWire(value: unknown): string | null {
+  if (typeof value === "string") return value || null;
+  return value && typeof value === "object" ? JSON.stringify(value) : null;
+}
+
 export function fromWire(value: unknown): ResultTemplate {
   const r = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  // Backend sends `key`; the mock sends `template_key`.
+  const templateKey = strOrNull(r.key) ?? strOrNull(r.template_key);
   return {
     id: str(r.id),
-    template_key: strOrNull(r.template_key),
+    template_key: templateKey,
     name: str(r.name),
     description: strOrNull(r.description),
     suited_for_label: strOrNull(r.suited_for_label),
     status: templateStatusFromWire(r.status),
     is_default: r.is_default === true,
-    preview_path: strOrNull(r.preview_path),
-    layout_definition: strOrNull(r.layout_definition),
+    // A school-created template (key null) has no static preview.
+    preview_path: strOrNull(r.preview_path) ?? (templateKey ? (PREVIEW_PATH_BY_KEY[templateKey] ?? null) : null),
+    layout_definition: layoutFromWire(r.layout_definition),
   };
 }
 
@@ -85,17 +117,6 @@ export function toWire(input: ResultTemplateInput): ResultTemplateWriteBody {
     status: input.status,
     is_default: input.is_default,
     layout_definition: input.layout_definition,
-  };
-}
-
-function toInput(template: ResultTemplate): ResultTemplateInput {
-  return {
-    name: template.name,
-    description: template.description,
-    suited_for_label: template.suited_for_label,
-    status: template.status,
-    is_default: template.is_default,
-    layout_definition: template.layout_definition,
   };
 }
 
@@ -194,9 +215,14 @@ function templatePath(id: string): string {
   return `${BASE_PATH}/${encodeURIComponent(id)}`;
 }
 
-/** Fetched once with limit=200 and handled client-side — a school has a handful of templates. */
+/**
+ * Fetched once with limit=200 and handled client-side — a school has a
+ * handful of templates. include_inactive=true so archived ones are listed
+ * too (the catalog shows them; the School Type picker keeps an archived
+ * current assignment visible). A fresh tenant just gets fewer rows.
+ */
 async function list(): Promise<CrudResult<ResultTemplate[]>> {
-  return sendCatalogRequest(channel, "GET", `${BASE_PATH}?page=1&limit=200`, undefined, (body) => ({
+  return sendCatalogRequest(channel, "GET", `${BASE_PATH}?page=1&limit=200&include_inactive=true`, undefined, (body) => ({
     ok: true,
     data: readListItems(body).map(fromWire),
   }));
@@ -215,15 +241,29 @@ async function remove(id: string): Promise<CrudResult<void>> {
   return sendCatalogRequest(channel, "DELETE", templatePath(id), undefined, () => ({ ok: true, data: undefined }));
 }
 
-/** Make this THE default: a full PUT with is_default: true (the backend clears the previous default). */
+/**
+ * Make this THE default: a PARTIAL PUT { is_default: true } (the backend
+ * clears the previous default). Partial on purpose — the backend's PUT
+ * keeps omitted fields, while a full body would send layout_definition
+ * null, which it rejects. The mock merges partial bodies the same way.
+ */
 async function setDefault(template: ResultTemplate): Promise<CrudResult<ResultTemplate>> {
-  return update(template.id, { ...toInput(template), is_default: true });
+  return sendCatalogRequest(channel, "PUT", templatePath(template.id), { is_default: true }, entityResult);
 }
+
+/**
+ * Write actions the catalog screen may offer. On tenants, create / edit
+ * stay hidden until their bodies are reconciled with the backend (see the
+ * header); archive and set-default remain. The dev-bypass mock supports all.
+ */
+const capabilities = { create: USE_MOCK, setDefault: true };
 
 export const resultTemplatesService: CrudService<ResultTemplate, ResultTemplateInput, ResultTemplateInput> & {
   setDefault: typeof setDefault;
+  capabilities: typeof capabilities;
 } = {
   queryKey: resultTemplatesQueryKey,
+  capabilities,
   list,
   create,
   update,

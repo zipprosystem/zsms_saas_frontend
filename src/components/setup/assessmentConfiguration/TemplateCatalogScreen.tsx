@@ -24,9 +24,17 @@ export type CatalogTemplate = {
   preview_path: string | null;
 };
 
+/** Which write actions the catalog's backend supports right now — an unsupported one isn't shown. */
+export type CatalogCapabilities = {
+  /** Add New (create). */
+  create: boolean;
+  setDefault: boolean;
+};
+
 // never: the catalog screen only lists, archives and sets defaults — it never calls create/update itself.
 export type CatalogService<T extends CatalogTemplate> = CrudService<T, never, never> & {
   setDefault: (template: T) => Promise<CrudResult<T>>;
+  capabilities: CatalogCapabilities;
 };
 
 const STATUS_BADGE_CLASSES: Record<TemplateStatus, string> = {
@@ -86,9 +94,11 @@ export function TemplateCatalogScreen<T extends CatalogTemplate>({
     showToast(successMessage);
   };
 
+  const { capabilities } = service;
+
   const rowActions = (row: T): RowAction<T>[] => [
     { key: "preview", label: t("setup.templateCatalog.actions.preview"), onClick: () => setPreviewTarget(row) },
-    {
+    ...(capabilities.setDefault ? [{
       key: "setDefault",
       label: t("setup.templateCatalog.actions.setDefault"),
       disabled: row.is_default || row.status !== "available",
@@ -96,7 +106,7 @@ export function TemplateCatalogScreen<T extends CatalogTemplate>({
         ? t("setup.templateCatalog.disabled.alreadyDefault")
         : t("setup.templateCatalog.disabled.notAvailable"),
       onClick: () => runMutation(() => service.setDefault(row), t("setup.templateCatalog.toast.defaultSet", { name: row.name })),
-    },
+    } satisfies RowAction<T>] : []),
     {
       key: "archive",
       label: t("setup.templateCatalog.actions.archive"),
@@ -160,7 +170,7 @@ export function TemplateCatalogScreen<T extends CatalogTemplate>({
         searchValue={table.search}
         onSearchChange={table.setSearch}
         searchPlaceholder={searchPlaceholder}
-        onAddNew={() => showToast(t("setup.templateCatalog.addNewComingSoon"))}
+        onAddNew={capabilities.create ? () => showToast(t("setup.templateCatalog.addNewComingSoon")) : undefined}
         addNewLabel={t("setup.templateCatalog.addNew")}
         isLoading={table.load.status === "loading"}
         errorMessage={
