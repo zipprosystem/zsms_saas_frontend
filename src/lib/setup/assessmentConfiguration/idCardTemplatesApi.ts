@@ -1,3 +1,4 @@
+import { DEV_AUTH_BYPASS } from "@/lib/auth/authBridge";
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
 import {
   createMockCatalog,
@@ -13,21 +14,28 @@ import {
 } from "@/lib/setup/assessmentConfiguration/templateCatalog";
 
 /**
- * ID Card Templates catalog — MOCK until the backend ships it; flip
- * USE_MOCK to swap (nothing else changes, see templateCatalog.ts).
+ * ID Card Templates catalog — LIVE on erp/id-card-templates (backend
+ * src/modules/id-card-templates; platform-authored, seeded by migration
+ * 030). Under DEV_AUTH_BYPASS there is no backend, so the localStorage
+ * mock below stands in.
  *
- *   GET    erp/id-card-templates?kind=student|staff -> { items, total, page, limit, has_more }
- *   POST   erp/id-card-templates           body: IdCardTemplateWriteBody -> entity
- *   PUT    erp/id-card-templates/:id       body: IdCardTemplateWriteBody -> entity
- *                                          (is_default: true makes it the default FOR ITS KIND)
- *   DELETE erp/id-card-templates/:id       archives (status -> archived)
+ *   GET    erp/id-card-templates?kind=student|staff&page=&limit=&include_inactive=true
+ *                                          -> { items, total, page, limit, has_more }
+ *                                          (archived hidden unless include_inactive)
+ *   GET    erp/id-card-templates/:id       (unused here)
+ *   DELETE erp/id-card-templates/:id       archives (is_active -> false)
+ *   There is NO create / update route: the catalog screen's create / edit /
+ *   set-default actions get a 404 (surfaced as a conflict). The school-wide
+ *   default ID card lives in General Settings, not on the template.
  *
- * Entity: { id, name, description, suited_for_label, kind, status,
- * is_default (one per kind), preview_path }. preview_path is
- * server-owned, never written. Both seeds preview from the same design
- * file; the preview frame shows the student or staff card by `kind`.
+ * Backend entity: { id, key, name, kind, is_active, created_at,
+ * updated_at }. fromWire maps it onto the app shape below: is_active ->
+ * status (available / archived); is_default false; description and
+ * suited_for_label null; preview_path derived from the seeded key (both
+ * seeds preview from the same design file, which shows the student or
+ * staff card by `kind`).
  */
-const USE_MOCK = true;
+const USE_MOCK = DEV_AUTH_BYPASS;
 
 export type IdCardKind = "student" | "staff";
 
@@ -62,17 +70,30 @@ export function idCardTemplatesQueryKey(kind: IdCardKind): readonly unknown[] {
 const BASE_PATH = "erp/id-card-templates";
 const WRITABLE_FIELDS = ["name", "description", "suited_for_label", "kind", "status", "is_default"] as const;
 
+/** The static preview for each seeded ID card (public/template-previews), by backend key. */
+const PREVIEW_PATH_BY_KEY: Record<string, string> = {
+  default_student_id_card: "/template-previews/id-card-templates.html",
+  default_staff_id_card: "/template-previews/id-card-templates.html",
+};
+
+/** Backend sends is_active; the mock sends status. */
+function statusFromWire(r: Record<string, unknown>): TemplateStatus {
+  if (typeof r.status === "string") return templateStatusFromWire(r.status);
+  return r.is_active === false ? "archived" : "available";
+}
+
 export function fromWire(value: unknown): IdCardTemplate {
   const r = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const key = strOrNull(r.key);
   return {
     id: str(r.id),
     name: str(r.name),
     description: strOrNull(r.description),
     suited_for_label: strOrNull(r.suited_for_label),
     kind: r.kind === "staff" ? "staff" : "student",
-    status: templateStatusFromWire(r.status),
+    status: statusFromWire(r),
     is_default: r.is_default === true,
-    preview_path: strOrNull(r.preview_path),
+    preview_path: strOrNull(r.preview_path) ?? (key ? (PREVIEW_PATH_BY_KEY[key] ?? null) : null),
   };
 }
 
@@ -153,14 +174,18 @@ function createIdCardTemplatesService(
   kind: IdCardKind,
 ): CrudService<IdCardTemplate, IdCardTemplateInput, IdCardTemplateInput> & {
   setDefault: (template: IdCardTemplate) => Promise<CrudResult<IdCardTemplate>>;
+  capabilities: { create: boolean; setDefault: boolean };
 } {
   const update = (id: string, input: IdCardTemplateInput) =>
     sendCatalogRequest(channel, "PUT", templatePath(id), toWire(input), entityResult);
 
   return {
     queryKey: idCardTemplatesQueryKey(kind),
+    // The backend has no create/update route (platform-authored catalog; the school default is a
+    // General Settings choice), so on tenants only preview + archive are offered. The dev-bypass mock supports all.
+    capabilities: { create: USE_MOCK, setDefault: USE_MOCK },
     list: () =>
-      sendCatalogRequest(channel, "GET", `${BASE_PATH}?kind=${kind}&page=1&limit=200`, undefined, (body) => ({
+      sendCatalogRequest(channel, "GET", `${BASE_PATH}?kind=${kind}&page=1&limit=200&include_inactive=true`, undefined, (body) => ({
         ok: true,
         data: readListItems(body).map(fromWire),
       })),

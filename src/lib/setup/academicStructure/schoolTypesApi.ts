@@ -66,7 +66,8 @@ import { devCreate, devList, devRemove, devUpdate } from "@/lib/setup/academicSt
  *   RESULT_TEMPLATE_REQUIRED | _NOT_AVAILABLE | _NOT_FOUND -> `result_template_id` field
  *   SCHOOL_TYPE_SIGNER_XOR  -> both signatory fields (Head Teacher OR Principal, not both)
  *   STAFF_NOT_FOUND         -> the signatory field whose id the message names, else banner
- *   ID_CARD_TEMPLATE_*      -> banner with the backend's text (doesn't say which card)
+ *   ID_CARD_TEMPLATE_KIND_MISMATCH -> the card field its message names ("…as the student/staff template")
+ *   ID_CARD_TEMPLATE_NOT_FOUND / _INACTIVE -> the one card that was set; banner if both were
  *   VALIDATION_ERROR (422)  -> "path: msg; path: msg" split onto form fields, else banner
  * Any other/missing code falls back to the plain status-code classification
  * (403/404/409/422/else), same defensive pattern as Academic Years.
@@ -183,6 +184,15 @@ function toResult<T>(response: Response, body: unknown, input?: SchoolTypeWireIn
   if (code === "AWARD_BODY_REQUIRED" || code === "AWARD_BODY_NOT_FOUND") return onField("award_body_ids");
   if (code && RESULT_TEMPLATE_CODES.has(code)) return onField("result_template_id");
   if (code === "SCHOOL_TYPE_SIGNER_XOR") return onField("head_teacher_staff_id", "principal_staff_id");
+  if (code === "ID_CARD_TEMPLATE_KIND_MISMATCH" && message) {
+    const kind = /as the (student|staff) template/.exec(message)?.[1];
+    if (kind) return onField(`${kind}_id_card_template_id`);
+  }
+  if ((code === "ID_CARD_TEMPLATE_NOT_FOUND" || code === "ID_CARD_TEMPLATE_INACTIVE") && input) {
+    // The message doesn't say which card; attributable only when exactly one was set.
+    const setCards = (["student_id_card_template_id", "staff_id_card_template_id"] as const).filter((field) => !!input[field]);
+    if (setCards.length === 1) return onField(setCards[0]);
+  }
   if (code === "STAFF_NOT_FOUND" && message && input) {
     const fields = (["head_teacher_staff_id", "principal_staff_id"] as const).filter((field) => {
       const id = input[field];
@@ -199,7 +209,7 @@ function toResult<T>(response: Response, body: unknown, input?: SchoolTypeWireIn
   if (code === "VALIDATION_ERROR" || response.status === 422) {
     const fieldErrors = fieldErrorsFrom(message);
     if (fieldErrors) return { ok: false, kind: "validation", errors: fieldErrors };
-    // Not attributable to a field (ID_CARD_TEMPLATE_*, unparseable message):
+    // Not attributable to a field (both ID cards set, unparseable message):
     // the banner shows the backend's own text. Keeps the 4xx status so it's never retried.
     return { ok: false, kind: "server", message: text, status: response.status };
   }
@@ -207,7 +217,7 @@ function toResult<T>(response: Response, body: unknown, input?: SchoolTypeWireIn
   // 401 isn't handled here: apiFetch already retries once via /auth/refresh
   // and force-logs-out + redirects to /login on failure, same as every
   // other authenticated call in this app. 404s (STAFF_NOT_FOUND without a
-  // matching id, ID_CARD_TEMPLATE_NOT_FOUND) reach the banner with their text.
+  // matching id, ID_CARD_TEMPLATE_NOT_FOUND with both cards set) reach the banner with their text.
   return { ok: false, kind: "server", message: text, status: response.status };
 }
 
