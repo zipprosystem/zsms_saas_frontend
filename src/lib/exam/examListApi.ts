@@ -2,7 +2,7 @@ import type { CrudResult } from "@/lib/setup/crudTypes";
 import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import { academicYearsService } from "@/lib/setup/academicStructure/academicYearsApi";
 import { schoolTypesService } from "@/lib/setup/academicStructure/schoolTypesApi";
-import { entryOptionsFromWire, examFromWire, examSender, examUsesMock } from "@/lib/exam/examApi";
+import { entryOptionsFromWire, examFromWire, examSender, examUsesMock, liveExamFromWire } from "@/lib/exam/examApi";
 import type { Exam, ExamKind, ExamScheduleEntry } from "@/lib/exam/examTypes";
 
 const send = examSender("examList");
@@ -185,26 +185,6 @@ function optText(value: unknown): string | null {
 
 function modeOf(value: unknown): AssessmentMode {
   return value === "grade_based" ? "grade_based" : "component_based";
-}
-
-/** A live exam row, read into the app's Exam (the shape examFromWire reads). */
-export function liveExamFromWire(value: unknown): Exam {
-  const r = rec(value);
-  const mode = modeOf(r.assessment_mode);
-  const kind = r.kind === "ca" ? "ca" : "exam";
-  return examFromWire({
-    ...r,
-    assessment_mode: mode,
-    category: kind,
-    // The app's kind is the component category — null on a British point.
-    kind: mode === "grade_based" ? null : kind,
-    // lifecycle_status is draft / active; the backend's `status` is the marks-entry state.
-    status: r.lifecycle_status === "draft" ? "draft" : "active",
-    component_ids: typeof r.assessment_component_id === "string" && r.assessment_component_id ? [r.assessment_component_id] : null,
-    schedule: arr(r.timetable),
-    is_auto: r.is_auto_created === true,
-    entry_closes_on: null,
-  });
 }
 
 type WirePage<T> = { items: T[]; has_more: boolean };

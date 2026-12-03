@@ -90,7 +90,7 @@ export function BroadSheetScreen() {
         <h2 className="text-lg font-semibold text-text-primary">{t("exam.broadSheet.title")}</h2>
         <p className="text-sm text-text-secondary">{t("exam.broadSheet.subtitle")}</p>
       </div>
-      <MockActingAsPicker
+      <MockActingAsPicker domain="broadsheet"
         value={actingAs}
         onChange={(id) => {
           setActingAs(id);

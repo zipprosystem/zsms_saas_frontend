@@ -85,8 +85,8 @@ function GradeBandsScreen({ scaleType }: { scaleType: GradeScaleType }) {
   const service = useMemo(() => gradesServiceFor(scaleType), [scaleType]);
 
   const optionsQuery = useQuery({
-    queryKey: [...examQueryKeys.entryOptions(null), actingAs],
-    queryFn: () => getEntryOptions(null).then(throwIfTransient),
+    queryKey: [...examQueryKeys.entryOptions(null), "grades", actingAs],
+    queryFn: () => getEntryOptions(null, "grades").then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
   const classes = (optionsQuery.data?.ok ? optionsQuery.data.data.classes : []).filter(

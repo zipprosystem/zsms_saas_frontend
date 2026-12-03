@@ -73,7 +73,7 @@ export function GradeBookScreen() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const display = useAttainmentDisplay();
-  const filters = useExamEntryFilters("grade_based");
+  const filters = useExamEntryFilters("grade_based", { domain: "gradeBook" });
   const { examId, subjectId, armId, actingAs } = filters;
 
   const [chosenGradeBook, setChosenGradeBook] = useState("");

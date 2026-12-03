@@ -261,7 +261,7 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
     return (
       <div className="flex flex-col gap-5">
         {back}
-        <MockActingAsPicker value={actingAs} onChange={setActingAs} />
+        <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={setActingAs} />
         <Notice tone={isDevBypassUnavailable(entryQuery.data) ? "warning" : "error"}>
           {failureMessage(entryQuery.data, t) ?? t("setup.dataTable.errors.loadFailed")}
         </Notice>
@@ -292,7 +292,7 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
     <div className="flex min-w-0 flex-col gap-5">
       {header}
 
-      <MockActingAsPicker value={actingAs} onChange={(id) => guarded(() => setActingAs(id))} />
+      <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={(id) => guarded(() => setActingAs(id))} />
 
       {/* Toolbar (Figma): find a student · term · point (· exam) … Prev / Next */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">

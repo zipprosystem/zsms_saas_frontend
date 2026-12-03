@@ -277,7 +277,7 @@ export function SendToParentScreen({ classId, term, point }: { classId: string; 
         {data ? <p className="text-sm text-text-secondary">{k("subtitle", { class: data.class_name, term: data.term_name, point: p(`points.${point}`) })}</p> : null}
       </div>
 
-      <MockActingAsPicker value={actingAs} onChange={setActingAs} />
+      <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={setActingAs} />
 
       {recordedChannels.length > 0 ? <Notice tone="warning">{k("recordedNotice", { channels: channelList(recordedChannels) })}</Notice> : null}
       {data && data.items.length > 0 && publishedCount === 0 ? <Notice>{k("nonePublished")}</Notice> : null}
