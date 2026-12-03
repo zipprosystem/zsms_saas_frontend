@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
 import type { ScaleLevel } from "@/lib/exam/examTypes";
+
+const examSend = examSender("examSettings");
 
 /**
  * School-wide exam display settings. Rides the Exam module's transport, so
- * the exam USE_MOCK flag swaps it (mock: examSettingsMock.ts).
+ * the exam EXAM_LIVE.examSettings flag swaps it (mock: examSettingsMock.ts).
  *
  * PROPOSED REST contract (confirm with Muntajir):
  *

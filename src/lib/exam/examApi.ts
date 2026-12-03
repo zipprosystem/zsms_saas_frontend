@@ -3,13 +3,11 @@ import { extractErpError } from "@/lib/setup/erpError";
 import type { CrudResult } from "@/lib/setup/crudTypes";
 import { realTransport, type HttpMethod, type WireResponse } from "@/lib/setup/assessmentConfiguration/templateCatalog";
 import { examMockTransport } from "@/lib/exam/mock/examMockBackend";
-import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import { SUBJECT_RATING_DOMAIN_KEYS } from "@/lib/exam/examTypes";
 import type {
   ComponentScores,
   Exam,
   ExamEntryOptions,
-  ExamKind,
   ExamScheduleEntry,
   GradeBasedStructure,
   GradeBookRef,
@@ -29,10 +27,13 @@ import type {
 
 /**
  * Exam — Stage 1b (Manage Exam Result: raw subject-wise marks entry).
- * MOCK until the backend ships; flip USE_MOCK to swap (the mock answers at
- * the HTTP level, so nothing above the transport changes). With the real
- * transport and the local dev-auth bypass on, every call returns
- * devBypassUnavailable and the screen shows its notice instead.
+ * LIVE / MOCK PER DOMAIN: EXAM_LIVE below holds one flag per exam domain
+ * (modelled on the dashboard's DASHBOARD_LIVE). A domain whose flag is
+ * false talks to the mock (which answers at the HTTP level, so nothing
+ * above the transport changes); true = the real backend. Each client takes
+ * its sender from examSender(<its domain>). Under DEV_AUTH_BYPASS every
+ * domain is mock, whatever the flags say (the bypass token must never
+ * reach a real endpoint).
  *
  * PROPOSED REST contract — aligned to Exam-Backend-Spec §2.4 + §4 (as
  * relayed by Matthew, 2026-10-23); names not in the spec are marked (new):
@@ -71,69 +72,10 @@ import type {
  *     403 OUT_OF_SCOPE      outside effective_scope
  *     409 NO_ASSESSMENT_STRUCTURE  nothing in force for the class
  *
- *   EXAM LIST (Academics › Exam › List). Exams are per CLASS + term; see
- *   the Exam type (examTypes.ts) for every field. PROPOSED shapes:
- *   GET /api/v1/erp/exams?academic_year_id=&term_id=&class_id=&status=
- *     -> { items: [Exam] }   class_id (new) and status=active|draft (new)
- *     are optional filters. The entry screens ask for class_id + status=
- *     active: only ACTIVE exams are scoreable (a draft is listed on the
- *     Exam List but can't be scored). Order: CA before Exam, then the
- *     assessment's component order, then creation.
- *     Auto-create (no input needed): when a term exists, each class gets
- *     its exams with defaults —
- *       component_based: one exam per component of the class's structure
- *         (CA 1, CA 2, Exam… — named after the component, kind/category
- *         = the component's, component_ids = [that component]);
- *       grade_based: 1A (category ca, report_variant progress) and 1B
- *         (category exam, report_variant full).
- *     Auto-created exams are active, flags on, titles/dates null.
- *   GET /api/v1/erp/exams/class-cards?academic_year_id=&term_id=&class_id=
- *       &category=&q=&page=&limit=           (new — the List page's cards)
- *     -> { items: [{ class_id, class_name, assessment_mode,
- *                    school_type_id|null, school_type_name|null,
- *                    counts: { ca: { active, total }, exam: { active, total } },
- *                    exams: [Exam] }], total, page, limit, has_more }
- *     One card per class (q matches class name or term name); term_id /
- *     category narrow the exams on each card. Admin-only.
- *   CREATE / EDIT (the Create Exam wizard; admin-only):
- *   GET  /api/v1/erp/exams/form-options?class_id=&term_id=
- *     -> { class_id, assessment_mode, components: [{ id, name, category,
- *          max }], taken_component_ids, subjects: [{ id, name, elective }] }
- *          the class's assessment components (General) and those already
- *          covered by an exam that term — a component can't be covered
- *          twice; subjects = every subject the class takes (core +
- *          elective, across its arms, from subject enrolment) for the
- *          exam timetable.
- *   POST /api/v1/erp/exams  body ExamInput -> the exam, status "draft"
- *   PUT  /api/v1/erp/exams/:id  body ExamInput -> the exam (status kept)
- *     ExamInput: { category, academic_year_id, term_id, class_id, name,
- *       result_title|null, start_date|null, end_date|null,
- *       duration_minutes|null, report_date|null,
- *       report_variant (grade_based: required; component_based: null),
- *       component_ids (component_based: exactly one id of the class's
- *         structure, of the chosen category; grade_based: null),
- *       show_grade_book, show_va (grade_based; component_based keeps true) }
- *     On PUT the identity fields (academic_year_id, term_id, class_id,
- *     category, component_ids) can't change.
- *   PUT  /api/v1/erp/exams/:id/schedule  body { schedule: [{ subject_id,
- *       date, start_time, end_time }] } -> the exam (status kept).
- *     The EXAM TIMETABLE (Step 2; optional; [] clears it): when each
- *     subject's paper is sat — CLASS-wise (all arms). The wizard lists
- *     every subject of the class (form-options.subjects) and can Auto
- *     Generate (client-side) from the exam's duration_minutes, a date
- *     range and a daily window. Rules: subject_id one of the class's
- *     subjects, once each; date YYYY-MM-DD within start_date..end_date
- *     when set; times HH:MM, end_time > start_time; all three required.
- *     Errors 422 VALIDATION_ERROR "schedule: …".
- *     Every exam read carries schedule (auto exams: []).
- *   POST /api/v1/erp/exams/:id/complete   (Step 2 done; schedule optional)
- *     -> the exam, status "active" (scoreable from now on).
- *   Errors: 422 VALIDATION_ERROR (message led by the field, e.g.
- *     "name: …"; name is unique per class + term, end_date ≥ start_date,
- *     duration_minutes 5–600), 422 COMPONENT_TAKEN (field component_ids),
- *     422 IDENTITY_LOCKED, 404 EXAM_NOT_FOUND, 403 FORBIDDEN.
- *   marks / grade-book on a draft exam -> 409 EXAM_NOT_SCOREABLE; on
- *   another class's exam -> 409 EXAM_CLASS_MISMATCH.
+ *   EXAM LIST (Academics › Exam › List): see examListApi.ts (its own
+ *   domain, LIVE). The draft/active rule still holds here: only ACTIVE
+ *   exams are scoreable; marks / grade-book on a draft exam -> 409
+ *   EXAM_NOT_SCOREABLE; on another class's exam -> 409 EXAM_CLASS_MISMATCH.
  *   GET /api/v1/erp/exams/entry-options?academic_year_id=
  *     -> { academic_year_id, years, terms, classes[{id,name,arms[]}],
  *          subjects[{class_arm_id, subject_id, subject_name}], full_scope }
@@ -224,18 +166,40 @@ import type {
  * Stage 1b/1c are raw entry only: no totals, grades, VA, averages or
  * positions are stored (Stage 2). Totals on screen are live display sums.
  */
-const USE_MOCK = true;
+export const EXAM_LIVE = {
+  /** Academics › Exam › List: class cards, the create / edit wizard, complete, delete (examListApi.ts). */
+  examList: true,
+  /** Marks entry (Manage Exam Result, Academic Report, student-wise sheet) + entry-options / active-exam lists. */
+  marks: false,
+  gradeBook: false,
+  reportProgression: false,
+  /** Setup › Grades, Progress Grades, trait masters. */
+  grades: false,
+  /** Results, View Report / report cards. */
+  results: false,
+  broadsheet: false,
+  examSettings: false,
+} as const;
 
-const transport = USE_MOCK ? examMockTransport : realTransport;
+export type ExamDomain = keyof typeof EXAM_LIVE;
 
-/** Whether the screen is talking to the mock — it shows the dev-only "acting as" picker only then. */
-export const EXAM_USES_MOCK = USE_MOCK;
+/** Whether this domain talks to the mock — its screens show the dev-only "acting as" picker only then. */
+export function examUsesMock(domain: ExamDomain): boolean {
+  return DEV_AUTH_BYPASS || !EXAM_LIVE[domain];
+}
+
+function transportFor(domain: ExamDomain) {
+  return examUsesMock(domain) ? examMockTransport : realTransport;
+}
 
 export const examQueryKeys = {
   all: ["exam"] as const,
   entryOptions: (yearId: string | null) => ["exam", "entryOptions", yearId ?? "current"] as const,
   exams: (yearId: string, termId: string, classId: string) => ["exam", "exams", yearId, termId, classId] as const,
-  classCards: (input: ExamClassCardsQuery) => ["exam", "exams", "classCards", input] as const,
+  /** Exam List: the academic years (session filter / wizard). */
+  listYears: () => ["exam", "exams", "listYears"] as const,
+  /** Exam List: one year's classes, terms and exams. */
+  listYear: (yearId: string) => ["exam", "exams", "listYear", yearId] as const,
   formOptions: (classId: string, termId: string) => ["exam", "exams", "formOptions", classId, termId] as const,
   marks: (examId: string, subjectId: string, armId: string) => ["exam", "marks", examId, subjectId, armId] as const,
 };
@@ -255,16 +219,17 @@ function toResult<T>(status: number, body: unknown): CrudResult<T> {
   return { ok: false, kind: "server", message: text, status };
 }
 
-/** Shared with resultsApi.ts (Stage 2a) — same transport, USE_MOCK flag and dev-bypass guard. */
-export async function examSend<T>(method: HttpMethod, path: string, payload: unknown, onSuccess: (body: unknown) => T | null): Promise<CrudResult<T>> {
-  return send(method, path, payload, onSuccess);
+export type ExamSend = <T>(method: HttpMethod, path: string, payload: unknown, onSuccess: (body: unknown) => T | null) => Promise<CrudResult<T>>;
+
+/** The sender for one exam domain — mock or real per EXAM_LIVE (every exam client takes one). */
+export function examSender(domain: ExamDomain): ExamSend {
+  return (method, path, payload, onSuccess) => send(domain, method, path, payload, onSuccess);
 }
 
-async function send<T>(method: HttpMethod, path: string, payload: unknown, onSuccess: (body: unknown) => T | null): Promise<CrudResult<T>> {
-  if (!USE_MOCK && DEV_AUTH_BYPASS) return { ok: false, kind: "devBypassUnavailable" };
+async function send<T>(domain: ExamDomain, method: HttpMethod, path: string, payload: unknown, onSuccess: (body: unknown) => T | null): Promise<CrudResult<T>> {
   let response: WireResponse;
   try {
-    response = await transport(method, path, payload);
+    response = await transportFor(domain)(method, path, payload);
   } catch {
     return { ok: false, kind: "network" };
   }
@@ -441,7 +406,8 @@ function sheetFromWire(value: unknown): MarksSheet | null {
   };
 }
 
-function optionsFromWire(value: unknown): ExamEntryOptions | null {
+/** Shared with examListApi.ts (the mock Exam List reads its years / terms from the same endpoint). */
+export function entryOptionsFromWire(value: unknown): ExamEntryOptions | null {
   const r = rec(value);
   if (!Array.isArray(r.years)) return null;
   const idName = (item: unknown) => {
@@ -474,147 +440,22 @@ function optionsFromWire(value: unknown): ExamEntryOptions | null {
 
 export function getEntryOptions(yearId: string | null): Promise<CrudResult<ExamEntryOptions>> {
   const query = yearId ? `?academic_year_id=${encodeURIComponent(yearId)}` : "";
-  return send("GET", `erp/exams/entry-options${query}`, undefined, optionsFromWire);
+  return send("marks", "GET", `erp/exams/entry-options${query}`, undefined, entryOptionsFromWire);
 }
 
 /** The class's ACTIVE exams for a term — what the entry screens may score. */
 export function listExams(yearId: string, termId: string, classId: string): Promise<CrudResult<Exam[]>> {
   const query = new URLSearchParams({ academic_year_id: yearId, term_id: termId, class_id: classId, status: "active" });
-  return send("GET", `erp/exams?${query}`, undefined, (data) => arr(rec(data).items).map(examFromWire));
-}
-
-export type ExamCategoryCount = { active: number; total: number };
-
-/** One class card on the Exam List page. */
-export type ExamClassCard = {
-  class_id: string;
-  class_name: string;
-  assessment_mode: AssessmentMode;
-  school_type_id: string | null;
-  school_type_name: string | null;
-  counts: Record<ExamKind, ExamCategoryCount>;
-  exams: Exam[];
-};
-
-export type ExamClassCardsQuery = { yearId: string; termId: string; classId: string; category: ExamKind | ""; q: string; page: number; limit: number };
-
-export type ExamClassCardsPage = { items: ExamClassCard[]; total: number; page: number; limit: number; has_more: boolean };
-
-function countFromWire(value: unknown): ExamCategoryCount {
-  const r = rec(value);
-  return { active: typeof r.active === "number" ? r.active : 0, total: typeof r.total === "number" ? r.total : 0 };
-}
-
-function classCardFromWire(value: unknown): ExamClassCard | null {
-  const r = rec(value);
-  if (!s(r.class_id)) return null;
-  const counts = rec(r.counts);
-  return {
-    class_id: s(r.class_id),
-    class_name: s(r.class_name),
-    assessment_mode: r.assessment_mode === "grade_based" ? "grade_based" : "component_based",
-    school_type_id: optText(r.school_type_id),
-    school_type_name: optText(r.school_type_name),
-    counts: { ca: countFromWire(counts.ca), exam: countFromWire(counts.exam) },
-    exams: arr(r.exams).map(examFromWire),
-  };
-}
-
-export type ExamInput = Pick<
-  Exam,
-  | "category"
-  | "academic_year_id"
-  | "term_id"
-  | "class_id"
-  | "name"
-  | "result_title"
-  | "start_date"
-  | "end_date"
-  | "duration_minutes"
-  | "report_date"
-  | "report_variant"
-  | "component_ids"
-  | "show_grade_book"
-  | "show_va"
->;
-
-export type ExamFormComponent = { id: string; name: string; category: ExamKind; max: number };
-
-export type ExamFormOptions = {
-  class_id: string;
-  assessment_mode: AssessmentMode;
-  components: ExamFormComponent[];
-  taken_component_ids: string[];
-  /** Every subject the class takes (core + elective, all arms) — the exam timetable's rows. */
-  subjects: ExamFormSubject[];
-};
-
-export type ExamFormSubject = { id: string; name: string; elective: boolean };
-
-export function getExamFormOptions(classId: string, termId: string): Promise<CrudResult<ExamFormOptions>> {
-  const query = new URLSearchParams({ class_id: classId, term_id: termId });
-  return send("GET", `erp/exams/form-options?${query}`, undefined, (data) => {
-    const r = rec(data);
-    return {
-      class_id: s(r.class_id),
-      assessment_mode: r.assessment_mode === "grade_based" ? "grade_based" : "component_based",
-      components: arr(r.components).map((item) => {
-        const c = rec(item);
-        return { id: s(c.id), name: s(c.name), category: c.category === "ca" ? "ca" : "exam", max: typeof c.max === "number" ? c.max : 0 };
-      }),
-      taken_component_ids: arr(r.taken_component_ids).filter((id): id is string => typeof id === "string"),
-      subjects: arr(r.subjects).map((item) => {
-        const c = rec(item);
-        return { id: s(c.id), name: s(c.name), elective: c.elective === true };
-      }),
-    };
-  });
-}
-
-export function createExam(input: ExamInput): Promise<CrudResult<Exam>> {
-  return send("POST", "erp/exams", input, examFromWire);
-}
-
-export function updateExam(examId: string, input: ExamInput): Promise<CrudResult<Exam>> {
-  return send("PUT", `erp/exams/${encodeURIComponent(examId)}`, input, examFromWire);
-}
-
-/** Step 2: replace the exam's schedule (status kept). */
-export function saveExamSchedule(examId: string, schedule: ExamScheduleEntry[]): Promise<CrudResult<Exam>> {
-  return send("PUT", `erp/exams/${encodeURIComponent(examId)}/schedule`, { schedule }, examFromWire);
-}
-
-/** Step 2 done — the exam becomes active (scoreable). */
-export function completeExam(examId: string): Promise<CrudResult<Exam>> {
-  return send("POST", `erp/exams/${encodeURIComponent(examId)}/complete`, {}, examFromWire);
-}
-
-/** The Exam List page: one card per class with its exams. */
-export function listExamClassCards(input: ExamClassCardsQuery): Promise<CrudResult<ExamClassCardsPage>> {
-  const query = new URLSearchParams({ academic_year_id: input.yearId, page: String(input.page), limit: String(input.limit) });
-  if (input.termId) query.set("term_id", input.termId);
-  if (input.classId) query.set("class_id", input.classId);
-  if (input.category) query.set("category", input.category);
-  if (input.q.trim()) query.set("q", input.q.trim());
-  return send("GET", `erp/exams/class-cards?${query}`, undefined, (data) => {
-    const r = rec(data);
-    return {
-      items: arr(r.items).map(classCardFromWire).filter((card): card is ExamClassCard => card !== null),
-      total: typeof r.total === "number" ? r.total : 0,
-      page: typeof r.page === "number" ? r.page : input.page,
-      limit: typeof r.limit === "number" ? r.limit : input.limit,
-      has_more: r.has_more === true,
-    };
-  });
+  return send("marks", "GET", `erp/exams?${query}`, undefined, (data) => arr(rec(data).items).map(examFromWire));
 }
 
 export function getMarks(examId: string, subjectId: string, armId: string): Promise<CrudResult<MarksSheet>> {
   const query = new URLSearchParams({ subject_id: subjectId, class_arm_id: armId });
-  return send("GET", `erp/exams/${encodeURIComponent(examId)}/marks?${query}`, undefined, sheetFromWire);
+  return send("marks", "GET", `erp/exams/${encodeURIComponent(examId)}/marks?${query}`, undefined, sheetFromWire);
 }
 
 export function saveMarks(examId: string, input: SaveMarksInput | SaveGradeMarksInput): Promise<CrudResult<MarksSheet>> {
-  return send("PUT", `erp/exams/${encodeURIComponent(examId)}/marks`, input, sheetFromWire);
+  return send("marks", "PUT", `erp/exams/${encodeURIComponent(examId)}/marks`, input, sheetFromWire);
 }
 
 // ---------------------------------------------------------------------------
@@ -645,9 +486,9 @@ function studentSheetFromWire(value: unknown): StudentMarksSheet | null {
 export const studentMarksQueryKey = (examId: string, studentId: string) => ["exam", "marks", "student", examId, studentId] as const;
 
 export function getStudentMarks(examId: string, studentId: string): Promise<CrudResult<StudentMarksSheet>> {
-  return send("GET", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, undefined, studentSheetFromWire);
+  return send("marks", "GET", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, undefined, studentSheetFromWire);
 }
 
 export function saveStudentMarks(examId: string, studentId: string, input: SaveStudentMarksInput): Promise<CrudResult<StudentMarksSheet>> {
-  return send("PUT", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, input, studentSheetFromWire);
+  return send("marks", "PUT", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, input, studentSheetFromWire);
 }

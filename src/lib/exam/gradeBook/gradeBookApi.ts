@@ -1,9 +1,11 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
 import type { AssessmentStructure } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import { fromWire as structureFromWire } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
-import { examSend, examFromWire } from "@/lib/exam/examApi";
+import { examSender, examFromWire } from "@/lib/exam/examApi";
 import type { ComponentScores, Exam } from "@/lib/exam/examTypes";
 import type { GradeBookBand } from "@/lib/exam/gradeBook/gradeBookMath";
+
+const examSend = examSender("gradeBook");
 
 export { bandForTotal, gradeBookColumns, gradeBookResult, type GradeBookBand } from "@/lib/exam/gradeBook/gradeBookMath";
 
@@ -15,7 +17,7 @@ export { bandForTotal, gradeBookColumns, gradeBookResult, type GradeBookBand } f
  * Test 2 /10, Homework & Classwork /10, Unified Assessment /70). The total
  * is graded on the class's BRITISH ATTAINMENT scale (Setup › Attainment
  * Grades: score range → grade + weight). Rides the Exam module's transport
- * (USE_MOCK flips it). Spec §7.19.
+ * (EXAM_LIVE.gradeBook flips it). Spec §7.19.
  *
  * PROPOSED REST contract (confirm with Muntajir):
  *

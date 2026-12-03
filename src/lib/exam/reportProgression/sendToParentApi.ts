@@ -1,11 +1,13 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
 import type { ProgressionActor, ProgressionPoint } from "@/lib/exam/reportProgression/reportProgressionApi";
+
+const examSend = examSender("reportProgression");
 
 /**
  * REPORT PROGRESSION — Stage 4: Send Result to Parent (opened from a
  * class's "Send Result to Parent"). Same transport as the rest of Exam
- * (examApi's USE_MOCK flag; the dev-bypass guard applies).
+ * (examApi's EXAM_LIVE.reportProgression flag; the dev-bypass guard applies).
  *
  * The list is the class's students for the term + point, cut to the
  * caller's standard effective_scope — the SAME rows as the class view —

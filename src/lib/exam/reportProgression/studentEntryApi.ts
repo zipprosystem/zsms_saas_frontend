@@ -1,16 +1,18 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
 import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
-import { examFromWire, examSend } from "@/lib/exam/examApi";
+import { examFromWire, examSender } from "@/lib/exam/examApi";
 import type { Exam } from "@/lib/exam/examTypes";
 import type { MissingItem, ProgressionPoint, PublishStatusFilter } from "@/lib/exam/reportProgression/reportProgressionApi";
 import type { TraitScaleLevel } from "@/lib/exam/reportProgression/studentTraitsApi";
+
+const examSend = examSender("reportProgression");
 
 /**
  * REPORT PROGRESSION — Stage 2: student-wise entry (View Details, Figma
  * 2499:354994). One student's report for a term × point: their marks for
  * every subject (the SAME subject_mark rows as Manage Exam Result /
  * Academic Report — see examApi.ts "STUDENT-WISE") plus the report-only
- * fields their template prints. Same transport / USE_MOCK as Exam.
+ * fields their template prints. Same transport / EXAM_LIVE.reportProgression as Exam.
  *
  * PROPOSED REST contract (names are proposals — reconcile with Muntajir):
  *

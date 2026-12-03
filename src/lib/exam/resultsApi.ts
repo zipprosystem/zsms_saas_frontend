@@ -1,5 +1,5 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
 import {
   RESULT_STATUSES,
   RESULTS_VIEWER_ROLES,
@@ -21,9 +21,11 @@ import {
   type SubjectResult,
 } from "@/lib/exam/results/resultsTypes";
 
+const examSend = examSender("results");
+
 /**
  * Exam Stage 2a — computed results (read side). Shares examApi's transport,
- * so the same USE_MOCK flag flips it to the real backend; with the real
+ * so the same EXAM_LIVE.results flag flips it to the real backend; with the real
  * transport under the local dev-auth bypass every call returns
  * devBypassUnavailable and the screen shows the "deployed tenant" notice.
  *

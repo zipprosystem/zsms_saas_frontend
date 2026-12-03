@@ -1,5 +1,7 @@
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
+
+const examSend = examSender("grades");
 
 /**
  * Setup › Assessment Config › Grades — per-class grade bands, two scale
@@ -12,7 +14,7 @@ import { examSend } from "@/lib/exam/examApi";
  *     level's score range. Screen: Attainment Grades.
  * Admin-gated.
  *
- * Rides the Exam module's transport, so the exam USE_MOCK flag swaps it;
+ * Rides the Exam module's transport, so the exam EXAM_LIVE.grades flag swaps it;
  * with the real transport under the local dev-auth bypass every call
  * returns devBypassUnavailable and the screen shows the "deployed tenant"
  * notice.

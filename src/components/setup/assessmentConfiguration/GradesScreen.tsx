@@ -10,7 +10,7 @@ import { CheckboxList } from "@/components/setup/CheckboxList";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { throwIfTransient, type ColumnDef } from "@/lib/setup/crudTypes";
 import type { ExportColumn } from "@/lib/export/exportTypes";
-import { EXAM_USES_MOCK, examQueryKeys, getEntryOptions } from "@/lib/exam/examApi";
+import { examUsesMock, examQueryKeys, getEntryOptions } from "@/lib/exam/examApi";
 import { MOCK_ADMIN } from "@/lib/exam/mock/mockActingAs";
 import { Notice, useMockActingAs } from "@/components/exam/examEntryShared";
 import { AttainmentDisplaySetting } from "@/components/setup/assessmentConfiguration/AttainmentDisplaySetting";
@@ -94,7 +94,7 @@ function GradeBandsScreen({ scaleType }: { scaleType: GradeScaleType }) {
   );
   const className = (id: string) => classes.find((cls) => cls.id === id)?.name ?? id;
 
-  if (EXAM_USES_MOCK && actingAs !== MOCK_ADMIN) {
+  if (examUsesMock("grades") && actingAs !== MOCK_ADMIN) {
     return <Notice>{own("adminOnly")}</Notice>;
   }
 

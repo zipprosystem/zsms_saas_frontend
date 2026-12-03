@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { SelectField } from "@/components/ui/Select";
@@ -14,15 +14,14 @@ import { ExamWizard, type ExamWizardProps } from "@/components/exam/list/ExamWiz
 import { Notice, failureMessage, useMockActingAs } from "@/components/exam/examEntryShared";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
+import { examQueryKeys, examUsesMock } from "@/lib/exam/examApi";
 import {
-  EXAM_USES_MOCK,
-  examQueryKeys,
-  getEntryOptions,
-  listExamClassCards,
+  buildClassCards,
+  getExamListYear,
+  getExamYears,
   type ExamCategoryCount,
   type ExamClassCard,
-  type ExamClassCardsQuery,
-} from "@/lib/exam/examApi";
+} from "@/lib/exam/examListApi";
 import { MOCK_ADMIN } from "@/lib/exam/mock/mockActingAs";
 import type { Exam, ExamKind } from "@/lib/exam/examTypes";
 
@@ -33,15 +32,17 @@ const PAGE_SIZE = 12;
  * card: class + School Type, CA / Exam progress (active of listed), and the
  * exam chips (active vs draft). Exams are created automatically per term
  * (General: one per assessment component; British: 1A / 1B) — contract in
- * examApi.ts. Create New Exam / a card's menu open the wizard; a chip opens
- * it on that exam (edit). Admin-gated.
+ * examListApi.ts. Loads one academic year (classes, terms, every exam) and
+ * filters / pages the cards client-side. Create New Exam / a card's menu
+ * open the wizard; a chip opens it on that exam (edit). Admin-gated.
  */
 export function ExamListScreen() {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.list.${key}`, values);
   const [actingAs] = useMockActingAs();
   const [yearPick, setYearPick] = useState("");
-  const [termId, setTermId] = useState("");
+  /** The Term filter: a term's key (live: First / Second / Third across every class). */
+  const [termKey, setTermKey] = useState("");
   const [classId, setClassId] = useState("");
   const [category, setCategory] = useState<ExamKind | "">("");
   const [search, setSearch] = useState("");
@@ -50,26 +51,30 @@ export function ExamListScreen() {
   /** The open wizard: create (optionally for a class) or edit an exam; null = closed. */
   const [wizard, setWizard] = useState<Omit<ExamWizardProps, "onClose"> | null>(null);
 
-  const optionsQuery = useQuery({
-    queryKey: [...examQueryKeys.entryOptions(yearPick || null), actingAs],
-    queryFn: () => getEntryOptions(yearPick || null).then(throwIfTransient),
+  const yearsQuery = useQuery({
+    queryKey: [...examQueryKeys.listYears(), actingAs],
+    queryFn: () => getExamYears().then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
-  const options = optionsQuery.data?.ok ? optionsQuery.data.data : null;
-  const yearId = options?.academic_year_id ?? "";
-  const terms = options?.terms ?? [];
-  const termName = new Map(terms.map((term) => [term.id, term.name]));
+  const options = yearsQuery.data?.ok ? yearsQuery.data.data : null;
+  const yearId = yearPick || options?.academic_year_id || "";
 
-  const cardsInput: ExamClassCardsQuery = { yearId, termId, classId, category, q, page, limit: PAGE_SIZE };
-  const cardsQuery = useQuery({
-    queryKey: [...examQueryKeys.classCards(cardsInput), actingAs],
-    queryFn: () => listExamClassCards(cardsInput).then(throwIfTransient),
+  const yearQuery = useQuery({
+    queryKey: [...examQueryKeys.listYear(yearId), actingAs],
+    queryFn: () => getExamListYear(yearId).then(throwIfTransient),
     enabled: !!yearId,
   });
-  const cards = cardsQuery.data?.ok ? cardsQuery.data.data : null;
+  const year = yearQuery.data?.ok ? yearQuery.data.data : null;
+  const termName = new Map((year?.terms ?? []).map((term) => [term.id, term.name]));
+  // One Term filter entry per key (live: the same term of every class).
+  const termFilters = Array.from(new Map((year?.terms ?? []).map((term) => [term.key, term.name])).entries());
+  const cards = useMemo(
+    () => (year ? buildClassCards(year, { termKey, classId, category, q, page, limit: PAGE_SIZE }) : null),
+    [year, termKey, classId, category, q, page],
+  );
   const totalPages = cards ? Math.max(1, Math.ceil(cards.total / PAGE_SIZE)) : 1;
 
-  if (EXAM_USES_MOCK && actingAs !== MOCK_ADMIN) return <Notice>{k("adminOnly")}</Notice>;
+  if (examUsesMock("examList") && actingAs !== MOCK_ADMIN) return <Notice>{k("adminOnly")}</Notice>;
 
   /** Any filter change goes back to page 1. */
   const filter = (apply: () => void) => {
@@ -80,10 +85,13 @@ export function ExamListScreen() {
   const categoryLabel = (kind: ExamKind) => k(`category.${kind}`);
 
   let body;
-  if (optionsQuery.isPending || (cardsQuery.isPending && cardsQuery.fetchStatus !== "idle")) {
+  if (yearsQuery.isPending || (yearQuery.isPending && yearQuery.fetchStatus !== "idle")) {
     body = <Notice>{k("loading")}</Notice>;
+  } else if (options && options.years.length === 0) {
+    // A fresh tenant: no academic year yet, so no classes or exams.
+    body = <Notice>{k("empty")}</Notice>;
   } else if (!options || !cards) {
-    const failed = options ? cardsQuery.data : optionsQuery.data;
+    const failed = options ? yearQuery.data : yearsQuery.data;
     body = <Notice tone={isDevBypassUnavailable(failed) ? "warning" : "error"}>{failureMessage(failed, t) ?? k("loadFailed")}</Notice>;
   } else if (cards.items.length === 0) {
     body = <Notice>{k("empty")}</Notice>;
@@ -96,7 +104,7 @@ export function ExamListScreen() {
               <ClassCard
                 card={card}
                 termName={termName}
-                showTerms={!termId}
+                showTerms={!termKey}
                 onEdit={(exam) => setWizard({ exam })}
                 onCreate={() => setWizard({ classId: card.class_id })}
               />
@@ -141,20 +149,20 @@ export function ExamListScreen() {
           {options ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-wrap">
               <div className="lg:w-40">
-                <SelectField id="exam-list-year" label={k("filters.session")} value={yearId} onChange={(event) => filter(() => { setYearPick(event.target.value); setTermId(""); })}>
-                  {options.years.map((year) => (
-                    <option key={year.id} value={year.id}>
-                      {year.name}
+                <SelectField id="exam-list-year" label={k("filters.session")} value={yearId} onChange={(event) => filter(() => { setYearPick(event.target.value); setTermKey(""); setClassId(""); })}>
+                  {options.years.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.name}
                     </option>
                   ))}
                 </SelectField>
               </div>
               <div className="lg:w-40">
-                <SelectField id="exam-list-term" label={k("filters.term")} value={termId} onChange={(event) => filter(() => setTermId(event.target.value))}>
+                <SelectField id="exam-list-term" label={k("filters.term")} value={termKey} onChange={(event) => filter(() => setTermKey(event.target.value))}>
                   <option value="">{k("filters.allTerms")}</option>
-                  {terms.map((term) => (
-                    <option key={term.id} value={term.id}>
-                      {term.name}
+                  {termFilters.map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name}
                     </option>
                   ))}
                 </SelectField>
@@ -162,7 +170,7 @@ export function ExamListScreen() {
               <div className="lg:w-40">
                 <SelectField id="exam-list-class" label={k("filters.class")} value={classId} onChange={(event) => filter(() => setClassId(event.target.value))}>
                   <option value="">{k("filters.allClasses")}</option>
-                  {options.classes.map((cls) => (
+                  {(year?.classes ?? []).map((cls) => (
                     <option key={cls.id} value={cls.id}>
                       {cls.name}
                     </option>

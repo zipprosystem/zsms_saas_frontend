@@ -9,7 +9,7 @@ import { Segmented } from "@/components/ui/Segmented";
 import { CrudScreen } from "@/components/setup/CrudScreen";
 import type { ColumnDef } from "@/lib/setup/crudTypes";
 import type { ExportColumn } from "@/lib/export/exportTypes";
-import { EXAM_USES_MOCK } from "@/lib/exam/examApi";
+import { examUsesMock } from "@/lib/exam/examApi";
 import { MOCK_ADMIN } from "@/lib/exam/mock/mockActingAs";
 import { Notice, useMockActingAs } from "@/components/exam/examEntryShared";
 import {
@@ -61,7 +61,7 @@ export function ProgressGradesScreen() {
   const service = useMemo(() => progressGradesServiceFor(mode), [mode]);
   const domains: readonly ProgressDomain[] = PROGRESS_DOMAINS[mode];
 
-  if (EXAM_USES_MOCK && actingAs !== MOCK_ADMIN) {
+  if (examUsesMock("grades") && actingAs !== MOCK_ADMIN) {
     return <Notice>{k("adminOnly")}</Notice>;
   }
 

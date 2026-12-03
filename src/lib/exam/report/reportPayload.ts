@@ -1,7 +1,9 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
 import type { AttainmentDisplay } from "@/lib/exam/settings/examSettingsApi";
 import type { ProgressDomain } from "@/lib/setup/assessmentConfiguration/progressGradesApi";
+
+const examSend = examSender("results");
 
 /**
  * REPORT PAYLOAD — the one JSON shape every result template reads.
@@ -466,7 +468,7 @@ function classPdfFromWire(value: unknown): ClassPdfJob | null {
 }
 
 // ---------------------------------------------------------------------------
-// Calls (examApi's transport: one USE_MOCK flag flips them)
+// Calls (examApi's transport: EXAM_LIVE.results flips them)
 // ---------------------------------------------------------------------------
 
 export function getReportPayload(studentId: string, termId: string, variant: ReportVariant | null): Promise<CrudResult<ReportPayload>> {

@@ -1,11 +1,13 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
 import { viewerFromWire } from "@/lib/exam/resultsApi";
 import { RESULT_STATUSES, type ResultStatus, type ResultsViewer } from "@/lib/exam/results/resultsTypes";
 
+const examSend = examSender("broadsheet");
+
 /**
  * Exam Stage 2b — Broad Sheet (read side). Same transport as the results
- * calls (examApi's USE_MOCK flag); under the dev-auth bypass with the real
+ * calls (examApi's EXAM_LIVE.broadsheet flag); under the dev-auth bypass with the real
  * transport every call returns devBypassUnavailable.
  *
  * PROPOSED REST contract (the backend computes over the results engine;

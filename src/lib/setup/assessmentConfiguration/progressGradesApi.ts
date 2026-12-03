@@ -1,5 +1,7 @@
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
+
+const examSend = examSender("grades");
 
 /**
  * Setup › Assessment Config › Progress Grades — the rating levels used for
@@ -11,7 +13,7 @@ import { examSend } from "@/lib/exam/examApi";
  *   - british: the levels for Engagement, Learning Behaviour and Boarding —
  *     the Academic Report's Engagement / Learning Behaviour selects save a
  *     level BY ID; British report cards print its descriptors.
- * Admin-gated. Rides the Exam module's transport, so the exam USE_MOCK
+ * Admin-gated. Rides the Exam module's transport, so the exam EXAM_LIVE.grades
  * flag swaps it.
  *
  * PROPOSED REST contract (confirm with Muntajir):

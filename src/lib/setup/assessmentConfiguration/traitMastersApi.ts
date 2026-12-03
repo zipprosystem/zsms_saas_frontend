@@ -1,5 +1,7 @@
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
+
+const examSend = examSender("grades");
 
 /**
  * Setup › Assessment Config › Psychomotor Skills and Affective Domain — the
@@ -8,7 +10,7 @@ import { examSend } from "@/lib/exam/examApi";
  * (Primary and Secondary can list different ones). Lists only: rating
  * them against the General Progress Grades happens on the Report
  * Progression page (a later piece). Admin-gated. Rides the Exam module's
- * transport, so the exam USE_MOCK flag swaps it.
+ * transport, so the exam EXAM_LIVE.grades flag swaps it.
  *
  * PROPOSED REST contract (confirm with Muntajir) — one shape, two
  * resources:

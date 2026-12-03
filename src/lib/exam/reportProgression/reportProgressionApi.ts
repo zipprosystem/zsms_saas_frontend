@@ -1,12 +1,14 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSend } from "@/lib/exam/examApi";
+import { examSender } from "@/lib/exam/examApi";
 import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import type { CommentGradeRole, CommentRole, ProgressionSection, ProgressionSectionKey } from "@/lib/exam/reportProgression/studentEntryApi";
+
+const examSend = examSender("reportProgression");
 
 /**
  * REPORT PROGRESSION — Stage 1: the publish surface (Academics › Exam ›
  * Report Progression). Same transport as the rest of Exam (examApi's
- * USE_MOCK flag flips it; the dev-bypass guard applies).
+ * EXAM_LIVE.reportProgression flag flips it; the dev-bypass guard applies).
  *
  * A report is per student × term × POINT: "ca" (the CA / Half-Term report;
  * British: the term's A point, Progress) or "exam" (the Exam / End-of-Term
