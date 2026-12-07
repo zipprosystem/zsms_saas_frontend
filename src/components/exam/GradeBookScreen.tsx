@@ -8,7 +8,7 @@ import { SelectField } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { throwIfTransient } from "@/lib/setup/crudTypes";
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import { allLeaves } from "@/lib/exam/markColumns";
 import type { ScaleLevel, SubjectMarkRow } from "@/lib/exam/examTypes";
 import { attainmentText, useAttainmentDisplay } from "@/lib/exam/settings/examSettingsApi";
@@ -84,8 +84,8 @@ export function GradeBookScreen() {
 
   // --- Grade Books (active structures ticked "Is Grade Book") ------------------
   const structuresQuery = useQuery({
-    queryKey: assessmentStructuresService.queryKey,
-    queryFn: () => assessmentStructuresService.list().then(throwIfTransient),
+    queryKey: assessmentStructuresMockService.queryKey,
+    queryFn: () => assessmentStructuresMockService.list().then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
   const gradeBooks = useMemo(

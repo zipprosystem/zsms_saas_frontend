@@ -1,8 +1,10 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { useQuery } from "@tanstack/react-query";
 import { InputField } from "@/components/ui/Input";
+import { SelectField } from "@/components/ui/Select";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlusIcon } from "@/components/icons/PlusIcon";
 import { CloseIcon } from "@/components/icons/CloseIcon";
@@ -24,6 +26,14 @@ import {
   type StructureForm,
   type SubfieldForm,
 } from "@/components/setup/assessmentConfiguration/assessmentStructureForm";
+import { assessmentStructuresUseMock } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import {
+  defaultGradingScaleId,
+  gradingScalesQueryKey,
+  listGradingScales,
+} from "@/lib/setup/assessmentConfiguration/gradingScalesApi";
+import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
+import { throwIfTransient } from "@/lib/setup/crudTypes";
 
 type BuilderProps = {
   data: StructureForm;
@@ -490,6 +500,24 @@ function ComponentCard({
 export function AssessmentStructureBuilder({ data, onChange, errors }: BuilderProps) {
   const t = useTranslations("setup.assessmentTypes");
   const errorCount = Object.keys(errors).length;
+
+  // Grading scale — live only (the backend requires one on create; the mock has none).
+  const scalesQuery = useQuery({
+    queryKey: gradingScalesQueryKey,
+    queryFn: () => listGradingScales().then(throwIfTransient),
+    enabled: !assessmentStructuresUseMock,
+    staleTime: STRUCTURAL_STALE_TIME_MS,
+  });
+  const scales = scalesQuery.data?.ok ? scalesQuery.data.data : [];
+  // The stored scale stays listed even if it was deactivated since.
+  const scaleOptions = scales.filter((scale) => scale.is_active || scale.id === data.grading_scale_id);
+  const fallbackScaleId = defaultGradingScaleId(scales);
+  // A new structure starts on the school's default General scale (seeded on every school).
+  useEffect(() => {
+    if (!data.grading_scale_id && fallbackScaleId) onChange({ grading_scale_id: fallbackScaleId });
+    // Only when the scales arrive / the form has none — not on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fallbackScaleId, data.grading_scale_id]);
   const total = structureTotal(
     toStructureInput(data).components.map((component) => ({ max: component.max, weight: component.weight })),
   );
@@ -527,6 +555,32 @@ export function AssessmentStructureBuilder({ data, onChange, errors }: BuilderPr
         />
         <p className="text-xs text-text-muted">{t(`modeHelp.${data.mode}`)}</p>
       </div>
+
+      {assessmentStructuresUseMock ? null : (
+        <div className="flex flex-col gap-1.5">
+          <SelectField
+            id="assessment-structure-grading-scale"
+            label={t("fields.gradingScale.label")}
+            value={data.grading_scale_id}
+            onChange={(event) => onChange({ grading_scale_id: event.target.value })}
+            disabled={scalesQuery.isPending}
+            hasError={!!errors.grading_scale_id}
+            error={errors.grading_scale_id}
+          >
+            <option value="">{scalesQuery.isPending ? t("fields.gradingScale.loading") : t("fields.gradingScale.placeholder")}</option>
+            {scaleOptions.map((scale) => (
+              <option key={scale.id} value={scale.id}>
+                {t("fields.gradingScale.option", { name: scale.name, type: t(`fields.gradingScale.types.${scale.scale_type}`) })}
+              </option>
+            ))}
+          </SelectField>
+          {scalesQuery.data && !scalesQuery.data.ok ? (
+            <p className="text-xs text-error">{t("fields.gradingScale.loadFailed")}</p>
+          ) : (
+            <p className="text-xs text-text-muted">{t("fields.gradingScale.helper")}</p>
+          )}
+        </div>
+      )}
 
       {data.mode === "component_based" ? (
         <Toggle

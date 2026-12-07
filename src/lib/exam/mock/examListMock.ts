@@ -2,7 +2,7 @@ import type { WireResponse } from "@/lib/setup/assessmentConfiguration/templateC
 import type { AssessmentStructure } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import type { Exam, ExamKind, ExamScheduleEntry } from "@/lib/exam/examTypes";
 import { DURATION_MAX_MINUTES, DURATION_MIN_MINUTES, scheduledOnly, scheduleErrors, type ScheduleRowError } from "@/lib/exam/examSchedule";
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import { schoolTypesService } from "@/lib/setup/academicStructure/schoolTypesApi";
 import { SEED_ARM_SUBJECTS, SEED_CLASS_SCHOOL_TYPE, SEED_CLASSES, SEED_EXAM_CLOSES_ON, SEED_SUBJECTS, SEED_YEARS, seedTerms, termNumber, yearOfTerm } from "@/lib/exam/mock/examMockSeeds";
 import { isGradeClass, loadGradeMarks, loadMarks, pickClassStructure, readStore, writeStore } from "@/lib/exam/mock/examMockStore";
@@ -113,7 +113,7 @@ export type ExamIndex = {
 
 /** The Exam List as of now: the derived defaults + admin edits + admin-created exams. */
 export async function examIndex(): Promise<ExamIndex> {
-  const structuresResult = await assessmentStructuresService.list();
+  const structuresResult = await assessmentStructuresMockService.list();
   const structures = structuresResult.ok ? structuresResult.data : [];
   const store = loadStore();
   // Rows stored before the per-subject timetable read as unscheduled.
@@ -226,7 +226,7 @@ function invalid(field: string, message: string): WireResponse {
 
 async function classComponents(classId: string): Promise<AssessmentStructure["components"]> {
   if (isGradeClass(classId)) return [];
-  const result = await assessmentStructuresService.list();
+  const result = await assessmentStructuresMockService.list();
   return pickClassStructure(classId, result.ok ? result.data : [])?.components ?? [];
 }
 

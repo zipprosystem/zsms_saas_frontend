@@ -1,7 +1,8 @@
 import { DEV_AUTH_BYPASS } from "@/lib/auth/authBridge";
 import { extractErpError } from "@/lib/setup/erpError";
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import type { AssessmentStructure, BreakdownMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
+import type { AssessmentStructure } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
+import { nestedStructureFromWire } from "@/lib/setup/assessmentConfiguration/assessmentStructureWire";
 import { realTransport, type HttpMethod, type WireResponse } from "@/lib/setup/assessmentConfiguration/templateCatalog";
 import { examMockTransport } from "@/lib/exam/mock/examMockBackend";
 import { SUBJECT_RATING_DOMAIN_KEYS } from "@/lib/exam/examTypes";
@@ -631,37 +632,16 @@ function num(value: unknown): number | null {
   return null;
 }
 
-const BREAKDOWNS: readonly BreakdownMode[] = ["none", "sum", "weighted"];
-
-/** The exam's frozen structure snapshot, as the app's AssessmentStructure (General only). */
+/**
+ * The exam's frozen structure snapshot, as the app's AssessmentStructure
+ * (General only). Reads `nested_components` via the shared reader
+ * (assessmentStructureWire.ts) that the Assessment Types screen also uses;
+ * a snapshot is never a Grade Book here.
+ */
 function structureFromSnapshot(value: unknown): AssessmentStructure | null {
   const r = rec(value);
   if (r.mode !== "component_based" || !s(r.id)) return null;
-  return {
-    id: s(r.id),
-    name: s(r.name),
-    mode: "component_based",
-    is_default: r.is_default === true,
-    is_active: r.is_active !== false,
-    is_grade_book: false,
-    components: arr(r.nested_components).map((item) => {
-      const c = rec(item);
-      const breakdown = BREAKDOWNS.find((mode) => mode === c.breakdown) ?? "none";
-      return {
-        id: s(c.id),
-        name: s(c.name),
-        category: c.category === "ca" ? "ca" : "exam",
-        max: num(c.max_score) ?? 0,
-        weight: num(c.weight),
-        display_order: num(c.display_order) ?? 0,
-        breakdown,
-        subfields: arr(c.subfields).map((sub) => {
-          const f = rec(sub);
-          return { id: s(f.id), name: s(f.name), max: num(f.max_score) ?? 0, weight: num(f.weight), display_order: num(f.display_order) ?? 0 };
-        }),
-      };
-    }),
-  };
+  return { ...nestedStructureFromWire(r), mode: "component_based", is_grade_book: false };
 }
 
 function liveMarkRowFromWire(value: unknown): SubjectMarkRow {

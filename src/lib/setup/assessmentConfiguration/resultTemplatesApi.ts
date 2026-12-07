@@ -1,4 +1,5 @@
 import { DEV_AUTH_BYPASS } from "@/lib/auth/authBridge";
+import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import type { CrudResult, CrudService } from "@/lib/setup/crudTypes";
 import {
   createMockCatalog,
@@ -58,6 +59,13 @@ export type ResultTemplate = {
   is_default: boolean;
   preview_path: string | null;
   layout_definition: string | null;
+  /**
+   * The mode of every class whose School Type uses this template — the
+   * backend's class-mode rule (exams/class-assessment-mode.ts): the
+   * template's assessment_mode, except the fallback modern_generic, and a
+   * missing value, which are component_based (General). Read-only.
+   */
+  assessment_mode: AssessmentMode;
 };
 
 export type ResultTemplateInput = {
@@ -106,7 +114,18 @@ export function fromWire(value: unknown): ResultTemplate {
     // A school-created template (key null) has no static preview.
     preview_path: strOrNull(r.preview_path) ?? (templateKey ? (PREVIEW_PATH_BY_KEY[templateKey] ?? null) : null),
     layout_definition: layoutFromWire(r.layout_definition),
+    assessment_mode: templateAssessmentMode(templateKey, r.assessment_mode),
   };
+}
+
+/**
+ * See ResultTemplate.assessment_mode. A mock row saved before the field
+ * existed has none: its British seed is read from the key.
+ */
+function templateAssessmentMode(templateKey: string | null, value: unknown): AssessmentMode {
+  if (templateKey === "modern_generic") return "component_based";
+  if (value === "grade_based" || value === "component_based") return value;
+  return USE_MOCK && templateKey === "british_progress" ? "grade_based" : "component_based";
 }
 
 export function toWire(input: ResultTemplateInput): ResultTemplateWriteBody {
@@ -134,6 +153,7 @@ const SEEDS: Array<ResultTemplate & MockTemplateRow> = [
     is_default: true,
     preview_path: "/template-previews/result-template-nigerian.html",
     layout_definition: null,
+    assessment_mode: "component_based",
   },
   {
     id: "7d2f4c1e-1a0b-4c3d-9e8f-000000000002",
@@ -145,6 +165,7 @@ const SEEDS: Array<ResultTemplate & MockTemplateRow> = [
     is_default: false,
     preview_path: "/template-previews/result-template-british.html",
     layout_definition: null,
+    assessment_mode: "grade_based",
   },
   {
     id: "7d2f4c1e-1a0b-4c3d-9e8f-000000000003",
@@ -156,6 +177,7 @@ const SEEDS: Array<ResultTemplate & MockTemplateRow> = [
     is_default: false,
     preview_path: "/template-previews/result-template-modern.html",
     layout_definition: null,
+    assessment_mode: "component_based",
   },
   {
     id: "7d2f4c1e-1a0b-4c3d-9e8f-000000000004",
@@ -167,6 +189,7 @@ const SEEDS: Array<ResultTemplate & MockTemplateRow> = [
     is_default: false,
     preview_path: "/template-previews/result-template-primary.html",
     layout_definition: null,
+    assessment_mode: "component_based",
   },
   {
     id: "7d2f4c1e-1a0b-4c3d-9e8f-000000000005",
@@ -178,6 +201,7 @@ const SEEDS: Array<ResultTemplate & MockTemplateRow> = [
     is_default: false,
     preview_path: "/template-previews/result-template-lela.html",
     layout_definition: null,
+    assessment_mode: "component_based",
   },
   {
     id: "7d2f4c1e-1a0b-4c3d-9e8f-000000000006",
@@ -189,6 +213,7 @@ const SEEDS: Array<ResultTemplate & MockTemplateRow> = [
     is_default: false,
     preview_path: "/template-previews/result-template-whitepearl.html",
     layout_definition: null,
+    assessment_mode: "component_based",
   },
 ];
 

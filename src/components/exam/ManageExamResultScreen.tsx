@@ -8,7 +8,7 @@ import { SelectField } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { throwIfTransient } from "@/lib/setup/crudTypes";
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import { allLeaves, examMarkColumns, shownTotal } from "@/lib/exam/markColumns";
 import { examQueryKeys, examUsesMock, getMarks, saveMarks } from "@/lib/exam/examApi";
 import type { SubjectMarksSheet } from "@/lib/exam/examTypes";
@@ -60,8 +60,8 @@ export function ManageExamResultScreen() {
   // --- Structure + marks ----------------------------------------------------
   // Mock only: the sheet names its structure by id. Live sheets carry the exam's frozen structure inline.
   const structuresQuery = useQuery({
-    queryKey: assessmentStructuresService.queryKey,
-    queryFn: () => assessmentStructuresService.list().then(throwIfTransient),
+    queryKey: assessmentStructuresMockService.queryKey,
+    queryFn: () => assessmentStructuresMockService.list().then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
     enabled: examUsesMock("marks"),
   });

@@ -1,4 +1,4 @@
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import type { AssessmentStructure } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import { allLeaves, examMarkColumns } from "@/lib/exam/markColumns";
 import type { Exam, GradeBasedStructure, GradeMarkRow, SubjectMarkRow } from "@/lib/exam/examTypes";
@@ -189,7 +189,7 @@ export async function resolveStructure(armId: string): Promise<AssessmentStructu
 
 /** The score structure in force for a class: its mapped one, else the school default (null = none). */
 export async function resolveClassStructure(classId: string): Promise<AssessmentStructure | null> {
-  const result = await assessmentStructuresService.list();
+  const result = await assessmentStructuresMockService.list();
   if (!result.ok) return null;
   return pickClassStructure(classId, result.data);
 }

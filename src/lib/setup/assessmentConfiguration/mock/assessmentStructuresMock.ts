@@ -153,6 +153,7 @@ function parseBody(payload: unknown): AssessmentStructureInput | { error: string
     is_default: body.is_default === true,
     is_active: body.is_active !== false,
     is_grade_book: body.is_grade_book === true,
+    grading_scale_id: optionalId(body.grading_scale_id) ?? null,
     components,
   });
 }
@@ -186,6 +187,7 @@ function materialize(id: string, input: AssessmentStructureInput, previous: Asse
     is_default: input.is_default,
     is_active: input.is_active,
     is_grade_book: input.is_grade_book,
+    grading_scale_id: input.grading_scale_id,
     components: input.components.map((c) => ({
       id: c.id && knownComponentIds.has(c.id) ? c.id : newId(),
       name: c.name,

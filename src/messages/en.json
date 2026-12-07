@@ -857,6 +857,18 @@
         "allStatuses": "All statuses"
       },
       "fields": {
+        "gradingScale": {
+          "label": "Grading scale",
+          "placeholder": "Choose a grading scale",
+          "loading": "Loading grading scales…",
+          "option": "{name} ({type})",
+          "types": {
+            "general": "General",
+            "attainment": "Attainment"
+          },
+          "helper": "Results on this structure are graded on this scale. New structures start on the school's default General scale.",
+          "loadFailed": "Grading scales couldn't be loaded. Try again before saving."
+        },
         "name": {
           "label": "Name",
           "placeholder": "e.g. Standard (CA 40 / Exam 60)"
@@ -928,6 +940,9 @@
         "message": "\"{name}\" and its components will be removed. This can't be undone."
       },
       "errors": {
+        "grading_scale_required": "Choose a grading scale.",
+        "components_too_many": "A structure can have at most 20 components.",
+        "subfields_too_many": "A component can have at most 20 sub-fields.",
         "fixBeforeSave": "Fix the highlighted issues before saving.",
         "grade_based_not_ready": "Grade-based structures can't be saved yet. Switch to Component-based.",
         "name_required": "Enter a name.",
@@ -1122,6 +1137,15 @@
       }
     },
     "classTerms": {
+      "actions": {
+        "setStructure": "Set structure"
+      },
+      "setStructure": {
+        "title": "Set assessment structure: {class}",
+        "message": "Setting a structure creates this term's General exams now, one per component. It can't be changed once the term has exams."
+      },
+      "structureLine": "Structure: {structure}",
+      "noStructureLine": "No assessment structure, so no General exams yet",
       "title": "Class Terms",
       "subtitle": "Terms applied to each class this academic year",
       "addNew": "Add Term",
@@ -1151,6 +1175,19 @@
         "editTitle": "Edit Term"
       },
       "fields": {
+        "structure": {
+          "label": "Assessment structure",
+          "none": "No structure",
+          "defaultOption": "{name} (default)",
+          "createHelper": "The selected classes' General exams are created from this structure as soon as the term is saved, one per component.",
+          "editHelper": "Changing it creates this term's General exams from the new structure as soon as you save.",
+          "lockedHelper": "This term already has exams, so its structure can't change. Delete the term's exams on the Exam List first.",
+          "checking": "Checking whether this term has exams…",
+          "checkFailed": "Couldn't check this term's exams, so its structure can't be changed right now.",
+          "britishHint": "A British class is selected, so no assessment structure is set (British exams are created automatically). To give the General classes a structure, add them separately, or use Set structure on their terms afterwards.",
+          "emptyHint": "No active General assessment structures yet.",
+          "emptyHintLink": "Create one in Assessment Types"
+        },
         "academicYear": { "label": "Academic Year" },
         "class": { "label": "Class" },
         "termName": { "label": "Term Name", "placeholder": "e.g. First Term 2026" },
@@ -1168,6 +1205,11 @@
         }
       },
       "errors": {
+        "structureRequired": "Choose an assessment structure.",
+        "structureLocked": "This term already has exams, so its structure can't be set or changed. If they were added by hand on the Exam List, delete them there first, then set the structure.",
+        "structureHandMadeExams": "This term has General exams that were added by hand and aren't linked to a component. Delete them on the Exam List first, then set the structure.",
+        "structureModeMismatch": "This structure doesn't match the class's mode. British classes can't take a General assessment structure.",
+        "structureNotFound": "That assessment structure no longer exists. Refresh and choose another.",
         "yearRequired": "Select an academic year",
         "termNameRequired": "Enter a name for this term",
         "startDateRequired": "Enter a start date",
@@ -1185,6 +1227,8 @@
         "message": "This will delete {class}'s term. This can't be undone."
       },
       "toast": {
+        "createdWithStructure": "Term created for {count, plural, one {# class} other {# classes}}. General exams were created from {structure}.",
+        "structureSet": "Structure set to {structure}. The term's General exams were created on the Exam List.",
         "created": "Term created for {count, plural, one {# class} other {# classes}}.",
         "updated": "Term updated",
         "deleted": "Term deleted"

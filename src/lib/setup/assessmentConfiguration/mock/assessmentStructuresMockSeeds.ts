@@ -12,6 +12,7 @@ export const SEED_ASSESSMENT_STRUCTURES: AssessmentStructure[] = [
     is_default: true,
     is_active: true,
     is_grade_book: false,
+    grading_scale_id: null,
     components: [
       { id: "as-seed-standard-ca1", name: "CA 1", category: "ca", max: 20, weight: null, display_order: 1, breakdown: "none", subfields: [] },
       { id: "as-seed-standard-ca2", name: "CA 2", category: "ca", max: 20, weight: null, display_order: 2, breakdown: "none", subfields: [] },
@@ -25,6 +26,7 @@ export const SEED_ASSESSMENT_STRUCTURES: AssessmentStructure[] = [
     is_default: false,
     is_active: true,
     is_grade_book: false,
+    grading_scale_id: null,
     components: [
       {
         id: "as-seed-composite-ca",
@@ -50,6 +52,7 @@ export const SEED_ASSESSMENT_STRUCTURES: AssessmentStructure[] = [
     is_default: false,
     is_active: false,
     is_grade_book: false,
+    grading_scale_id: null,
     components: [
       {
         id: "as-seed-weighted-cw",
@@ -76,6 +79,7 @@ export const SEED_ASSESSMENT_STRUCTURES: AssessmentStructure[] = [
     is_default: false,
     is_active: true,
     is_grade_book: true,
+    grading_scale_id: null,
     components: [
       { id: "as-seed-gb-t1", name: "Test 1", category: "ca", max: 10, weight: null, display_order: 1, breakdown: "none", subfields: [] },
       { id: "as-seed-gb-t2", name: "Test 2", category: "ca", max: 10, weight: null, display_order: 2, breakdown: "none", subfields: [] },

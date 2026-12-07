@@ -34,6 +34,8 @@ export type StructureForm = {
   is_default: boolean;
   is_active: boolean;
   is_grade_book: boolean;
+  /** "" = none chosen yet (the builder fills in the default General scale once the scales load). */
+  grading_scale_id: string;
   components: ComponentForm[];
 };
 
@@ -52,7 +54,7 @@ export function emptyComponent(category: ComponentCategory = "ca"): ComponentFor
 }
 
 export function emptyStructureForm(): StructureForm {
-  return { name: "", mode: "component_based", is_default: false, is_active: true, is_grade_book: false, components: [emptyComponent()] };
+  return { name: "", mode: "component_based", is_default: false, is_active: true, is_grade_book: false, grading_scale_id: "", components: [emptyComponent()] };
 }
 
 function numText(value: number | null): string {
@@ -66,6 +68,7 @@ export function toStructureForm(row: AssessmentStructure): StructureForm {
     is_default: row.is_default,
     is_active: row.is_active,
     is_grade_book: row.is_grade_book,
+    grading_scale_id: row.grading_scale_id ?? "",
     components: row.components.map((component) => ({
       key: nextRowKey(),
       id: component.id,
@@ -102,6 +105,7 @@ export function toStructureInput(form: StructureForm): AssessmentStructureInput 
     is_default: form.is_default,
     is_active: form.is_active,
     is_grade_book: form.is_grade_book,
+    grading_scale_id: form.grading_scale_id || null,
     components: form.components.map((component, ci) => ({
       ...(component.id ? { id: component.id } : {}),
       name: component.name,
