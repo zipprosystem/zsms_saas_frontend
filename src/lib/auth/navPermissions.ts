@@ -62,7 +62,21 @@ export function readUserPermissions(user: AuthUser | null): ReadonlySet<string> 
   return new Set(raw.filter((value): value is string => typeof value === "string"));
 }
 
+/**
+ * Master switch for the gating above — OFF. Once Track B shipped, login /
+ * auth-me started carrying a permission list, which armed rules 3–4
+ * against the PROPOSED key names. Those don't match the live keys, so
+ * gated entries (Exam List, Results, Setup grade screens, Report
+ * Progression, Quick Actions, …) vanished even for school admins.
+ * Until the live keys are confirmed and mapped above, every entry is
+ * shown (the pre-Track-B behaviour); the backend still enforces writes.
+ * Flip to true once NAV_PERMISSIONS / LIVE_PERMISSION_KEYS match the
+ * live keys.
+ */
+export const NAV_GATING_ENABLED = false;
+
 export function canSeeNavEntry(permission: NavPermission | undefined, granted: ReadonlySet<string> | null): boolean {
+  if (!NAV_GATING_ENABLED) return true;
   if (!permission || !granted) return true;
   if (LIVE_PERMISSION_KEYS.has(permission.key)) return granted.has(permission.key);
   return permission.fallback ? granted.has(permission.fallback) : true;
