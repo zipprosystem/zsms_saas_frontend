@@ -16,7 +16,7 @@ import { createStudentTermDetailService } from "@/lib/setup/academicStructure/st
 import { listSubjectEnrolments, subjectEnrolmentsQueryKey } from "@/lib/setup/academicStructure/subjectEnrolmentApi";
 import { staffPostsService } from "@/lib/hr/staffPostsApi";
 import { permissionGroupsService } from "@/lib/hr/permissionGroupsApi";
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import type { SetupItem } from "@/lib/setup/setupConfig";
 
 /**
@@ -221,12 +221,14 @@ export function useSetupProgress(): SetupProgressState {
     staleTime: PROGRESS_STALE_TIME_MS,
   });
 
-  // Assessment Types (score structures) — school-scoped, MOCK until the
-  // backend ships (dev-bypass on the real transport resolves to "not
-  // configured", never a throw).
+  // Assessment Types (score structures) — school-scoped. Reads the MOCK
+  // structures on purpose (assessmentStructuresMockService), like the
+  // still-mock exam domains: the Assessment Types screen itself is live
+  // (ASSESSMENT_STRUCTURES_LIVE), but this check stays on the mock until
+  // it is flipped deliberately.
   const assessmentStructuresQuery = useQuery({
-    queryKey: assessmentStructuresService.queryKey,
-    queryFn: () => assessmentStructuresService.list().then(throwIfTransient),
+    queryKey: assessmentStructuresMockService.queryKey,
+    queryFn: () => assessmentStructuresMockService.list().then(throwIfTransient),
     select: (result) => result.ok && result.data.length > 0,
     staleTime: PROGRESS_STALE_TIME_MS,
   });

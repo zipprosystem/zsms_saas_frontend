@@ -12,7 +12,7 @@ import { useToast } from "@/components/ui/Toast";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
 import { NAV_PERMISSIONS } from "@/lib/auth/navPermissions";
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import { getStudentMarks, saveStudentMarks, studentMarksQueryKey } from "@/lib/exam/examApi";
 import { resultsQueryKeys } from "@/lib/exam/resultsApi";
 import { reportQueryKeys } from "@/lib/exam/report/reportPayload";
@@ -121,8 +121,8 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
 
   // --- Marks ---------------------------------------------------------------------
   const structuresQuery = useQuery({
-    queryKey: assessmentStructuresService.queryKey,
-    queryFn: () => assessmentStructuresService.list().then(throwIfTransient),
+    queryKey: assessmentStructuresMockService.queryKey,
+    queryFn: () => assessmentStructuresMockService.list().then(throwIfTransient),
     staleTime: STRUCTURAL_STALE_TIME_MS,
   });
   const sheetKey = [...studentMarksQueryKey(examId, studentId), actingAs];

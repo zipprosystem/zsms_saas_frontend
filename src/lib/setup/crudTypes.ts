@@ -67,7 +67,8 @@ export type CrudResult<T> =
   | { ok: true; data: T }
   | { ok: false; kind: "forbidden"; message?: string }
   | { ok: false; kind: "validation"; errors: Array<{ field: string; message?: string; code?: string }> }
-  | { ok: false; kind: "conflict"; message?: string }
+  // `code`: the backend error code, when a screen needs to tell conflicts apart (e.g. Class Terms' structure lock).
+  | { ok: false; kind: "conflict"; message?: string; code?: string }
   | { ok: false; kind: "network" }
   // `status`: the HTTP status, when the service reports it — lets
   // throwIfTransient() tell a 4xx (never retried) from a 5xx. Services that

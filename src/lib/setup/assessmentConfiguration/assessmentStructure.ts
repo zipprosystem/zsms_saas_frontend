@@ -49,6 +49,9 @@ export const STRUCTURE_NAME_MAX = 100;
 export const PART_NAME_MAX = 60;
 /** A breakdown with one sub-field is the same as no breakdown. */
 export const MIN_SUBFIELDS = 2;
+/** Backend caps (erp/assessment-structures validator): at most 20 components, and 20 sub-fields per component. */
+export const MAX_COMPONENTS = 20;
+export const MAX_SUBFIELDS = 20;
 
 export type AssessmentSubfield = {
   id: string;
@@ -77,6 +80,11 @@ export type AssessmentStructure = {
   is_active: boolean;
   /** A British Grade Book structure (see the header) — not a Manage Exam Result one. */
   is_grade_book: boolean;
+  /**
+   * The grading scale the structure's results are graded on. The live
+   * backend REQUIRES it on create; the mock doesn't model it (null there).
+   */
+  grading_scale_id: string | null;
   components: AssessmentComponent[];
 };
 
@@ -142,7 +150,14 @@ export function structureTotal(components: Array<Pick<AssessmentComponent, "max"
  */
 export type StructureIssue =
   | {
-      code: "name_required" | "name_too_long" | "default_inactive" | "components_required" | "grade_book_default" | "grade_book_mode";
+      code:
+        | "name_required"
+        | "name_too_long"
+        | "default_inactive"
+        | "components_required"
+        | "components_too_many"
+        | "grade_book_default"
+        | "grade_book_mode";
       path: string;
     }
   | { code: "total_mismatch"; path: string; actual: number; target: number }
@@ -154,7 +169,8 @@ export type StructureIssue =
         | "component_category_invalid"
         | "component_max_invalid"
         | "component_weight_invalid"
-        | "subfields_required";
+        | "subfields_required"
+        | "subfields_too_many";
       path: string;
       component: number;
     }
@@ -202,6 +218,9 @@ export function validateStructure(input: AssessmentStructureInput): StructureIss
     issues.push({ code: "components_required", path: "components" });
     return issues;
   }
+  if (input.components.length > MAX_COMPONENTS) {
+    issues.push({ code: "components_too_many", path: "components" });
+  }
 
   const duplicateComponents = duplicateIndexes(input.components.map((component) => component.name));
   input.components.forEach((component, ci) => {
@@ -225,6 +244,9 @@ export function validateStructure(input: AssessmentStructureInput): StructureIss
     if (component.subfields.length < MIN_SUBFIELDS) {
       issues.push({ code: "subfields_required", path: `${base}.subfields`, component: ci });
       return;
+    }
+    if (component.subfields.length > MAX_SUBFIELDS) {
+      issues.push({ code: "subfields_too_many", path: `${base}.subfields`, component: ci });
     }
 
     const duplicateSubfields = duplicateIndexes(component.subfields.map((sub) => sub.name));
@@ -276,6 +298,7 @@ export function normalizeStructureInput(input: AssessmentStructureInput): Assess
     is_default: input.is_default,
     is_active: input.is_active,
     is_grade_book: input.is_grade_book,
+    grading_scale_id: input.grading_scale_id,
     components: componentBased
       ? input.components.map((component, ci) => ({
           ...(component.id ? { id: component.id } : {}),

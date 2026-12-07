@@ -52,7 +52,7 @@ import { handleTraitMasters } from "@/lib/exam/mock/traitMastersMock";
 import { autoFillAttainment } from "@/lib/exam/mock/examSettingsMock";
 import { classGradeBookBands, gradeBookKey, loadGradeBooks, pointGradeBook, readGradeBookEntry, saveGradeBooks } from "@/lib/exam/mock/gradeBookMock";
 import { gradeBookColumns, gradeBookResult } from "@/lib/exam/gradeBook/gradeBookMath";
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import type { GradeBookRef } from "@/lib/exam/examTypes";
 import type { AssessmentStructure } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import { handleExamSettings } from "@/lib/exam/mock/examSettingsMock";
@@ -536,7 +536,7 @@ async function gradeBookContext(examId: string, subjectId: string, armId: string
   const context = await sheetContext(examId, subjectId, armId);
   if ("status" in context) return context;
   if (context.exam.assessment_mode !== "grade_based") return fail(422, "WRONG_ASSESSMENT_MODE", "The Grade Book is for British (grade-based) classes and points.");
-  const structures = await assessmentStructuresService.list();
+  const structures = await assessmentStructuresMockService.list();
   const gradeBook = structures.ok ? structures.data.find((item) => item.id === gradeBookId && item.is_grade_book && item.is_active) : undefined;
   if (!gradeBook) return fail(422, "NOT_A_GRADE_BOOK", "grade_book_id: not an active Grade Book structure");
   return { context, gradeBook };

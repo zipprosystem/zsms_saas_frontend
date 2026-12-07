@@ -21,16 +21,24 @@ import { throwIfTransient, type FilterDef, type RowAction } from "@/lib/setup/cr
 import type { ExportColumn, ExportConfig } from "@/lib/export/exportTypes";
 import { createClassesService, type SchoolClass } from "@/lib/setup/academicStructure/classesApi";
 import {
+  CLASS_TERM_STRUCTURE_CODES,
   classTermsQueryKey,
   createClassTerms,
   fetchTermsForClass,
   removeClassTerm,
+  setClassTermStructure,
   updateClassTerm,
   type ClassTerm,
   type ClassTermCreateInput,
   type ClassTermUpdateInput,
   type TermType,
 } from "@/lib/setup/academicStructure/classTermsApi";
+import { useClassAssessmentModes } from "@/lib/setup/academicStructure/classAssessmentMode";
+import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import type { AssessmentStructure } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
+import { termHasExams } from "@/lib/exam/examListApi";
+import { examQueryKeys } from "@/lib/exam/examApi";
+import type { CrudResult } from "@/lib/setup/crudTypes";
 
 const TERM_TYPES: TermType[] = ["First", "Second", "Third"];
 
@@ -43,6 +51,8 @@ type FormState = {
   next_term_start_date: string;
   next_term_fee: string;
   term_type: TermType | "";
+  /** "" = no structure. Sent only for General classes (see the picker). */
+  assessment_structure_id: string;
 };
 
 const EMPTY_FORM = (yearId: string): FormState => ({
@@ -54,7 +64,17 @@ const EMPTY_FORM = (yearId: string): FormState => ({
   next_term_start_date: "",
   next_term_fee: "",
   term_type: "",
+  assessment_structure_id: "",
 });
+
+/**
+ * Structures a General class term can take: active, component-based, not
+ * a Grade Book (backend: an active structure of the class's mode; a Grade
+ * Book belongs to the British Grade Book page, never a term).
+ */
+function isTermStructure(structure: AssessmentStructure): boolean {
+  return structure.is_active && structure.mode === "component_based" && !structure.is_grade_book;
+}
 
 type PanelState = { mode: "closed" } | { mode: "create" } | { mode: "edit"; row: ClassTerm };
 
@@ -145,6 +165,41 @@ function ClassesCheckboxList({
   );
 }
 
+/** The structure <select>: eligible structures (+ the current one, if it no longer is), and "none". */
+function StructureSelect({
+  id,
+  value,
+  structures,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  structures: AssessmentStructure[];
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const t = useTranslations();
+  return (
+    <SelectField
+      id={id}
+      label={t("setup.classTerms.fields.structure.label")}
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">{t("setup.classTerms.fields.structure.none")}</option>
+      {structures.map((structure) => (
+        <option key={structure.id} value={structure.id}>
+          {structure.is_default
+            ? t("setup.classTerms.fields.structure.defaultOption", { name: structure.name })
+            : structure.name}
+        </option>
+      ))}
+    </SelectField>
+  );
+}
+
 function ClassTermsTable({ yearId }: { yearId: string }) {
   const t = useTranslations();
   const { years, selectedYear } = useAcademicYear();
@@ -174,6 +229,26 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
   const allTerms: ClassTerm[] = termQueries.flatMap((query) => (query.data?.ok ? query.data.data : []));
 
   const classById = (id: string): SchoolClass | null => classes.find((cls) => cls.id === id) ?? null;
+
+  // ----- assessment structures (General exam auto-create) -----
+  // A General class term with a structure gets its exams created by the
+  // backend (one per component) — on create, and when "Set structure"
+  // assigns one to an existing term. British classes never take one here.
+  const structuresQuery = useQuery({
+    queryKey: assessmentStructuresService.queryKey,
+    queryFn: () => assessmentStructuresService.list().then(throwIfTransient),
+    staleTime: STRUCTURAL_STALE_TIME_MS,
+  });
+  const allStructures = structuresQuery.data?.ok ? structuresQuery.data.data : [];
+  const termStructures = allStructures.filter(isTermStructure);
+  const defaultStructureId = termStructures.find((structure) => structure.is_default)?.id ?? "";
+  const structureName = (id: string | null): string | null =>
+    id ? (allStructures.find((structure) => structure.id === id)?.name ?? null) : null;
+  /** Eligible structures, plus `currentId` when it isn't one any more (so a select can still show it). */
+  const structureOptions = (currentId: string): AssessmentStructure[] => {
+    const current = currentId ? allStructures.find((structure) => structure.id === currentId) : undefined;
+    return current && !isTermStructure(current) ? [...termStructures, current] : termStructures;
+  };
 
   // ----- search / filters -----
   const [search, setSearch] = useState("");
@@ -276,8 +351,42 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
     (cls) => cls.is_active,
   );
 
+  // General / British per class (null = not known yet — treated as "don't offer a structure").
+  const modeOf = useClassAssessmentModes([...classes, ...activeFormClasses]);
+  const isGeneralClass = (classId: string): boolean => modeOf?.(classId) === "component_based";
+
+  // The create form pre-selects the school's default structure — until the user picks something themselves.
+  const [structureTouched, setStructureTouched] = useState(false);
+  useEffect(() => {
+    if (panel.mode !== "create" || structureTouched || !defaultStructureId) return;
+    setFormData((current) =>
+      current.assessment_structure_id ? current : { ...current, assessment_structure_id: defaultStructureId },
+    );
+  }, [panel.mode, structureTouched, defaultStructureId]);
+  const pickStructure = (value: string) => {
+    setStructureTouched(true);
+    setFormData((current) => ({ ...current, assessment_structure_id: value }));
+  };
+
+  // Create: offered only when every selected class is known to be General — a British
+  // class in the batch would make the whole POST fail (409 EXAM_MODE_MISMATCH).
+  const createHasNonGeneral = formData.class_ids.some((classId) => !isGeneralClass(classId));
+  const createOffersStructure = panel.mode === "create" && !!modeOf && !createHasNonGeneral;
+
+  // Edit: General terms only, and read-only once the term has exams (the backend locks it then).
+  const editRow = panel.mode === "edit" ? panel.row : null;
+  const editOffersStructure = !!editRow && isGeneralClass(editRow.class_id);
+  const hasExamsQuery = useQuery({
+    queryKey: ["setup", "classTerms", "hasExams", editRow?.id ?? "none"],
+    queryFn: () => termHasExams(editRow!.id).then(throwIfTransient),
+    enabled: editOffersStructure,
+    staleTime: 0,
+  });
+  const editStructureLocked = !(hasExamsQuery.data?.ok && hasExamsQuery.data.data === false);
+
   const openCreate = () => {
-    setFormData(EMPTY_FORM(yearId));
+    setFormData({ ...EMPTY_FORM(yearId), assessment_structure_id: defaultStructureId });
+    setStructureTouched(false);
     setFormErrors({});
     setGeneralError(null);
     setPanel({ mode: "create" });
@@ -292,6 +401,7 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
       next_term_start_date: row.next_term_start_date,
       next_term_fee: row.next_term_fee !== null ? String(row.next_term_fee) : "",
       term_type: row.term_type,
+      assessment_structure_id: row.assessment_structure_id ?? "",
     });
     setFormErrors({});
     setGeneralError(null);
@@ -334,6 +444,25 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
   };
 
   const invalidateClass = (classId: string) => queryClient.invalidateQueries({ queryKey: classTermsQueryKey(classId) });
+  // A structure assignment creates exams server-side: the Exam List (and anything else reading exams) refetches.
+  const invalidateExams = () => queryClient.invalidateQueries({ queryKey: [...examQueryKeys.all, "exams"] });
+
+  /** The structure-specific conflicts get their own wording; everything else the usual message. */
+  const termErrorMessage = (result: Extract<CrudResult<unknown>, { ok: false }>): string => {
+    if (result.kind === "conflict") {
+      switch (result.code) {
+        case CLASS_TERM_STRUCTURE_CODES.locked:
+          return t("setup.classTerms.errors.structureLocked");
+        case CLASS_TERM_STRUCTURE_CODES.notComponentLinked:
+          return t("setup.classTerms.errors.structureHandMadeExams");
+        case CLASS_TERM_STRUCTURE_CODES.modeMismatch:
+          return t("setup.classTerms.errors.structureModeMismatch");
+        case CLASS_TERM_STRUCTURE_CODES.structureNotFound:
+          return t("setup.classTerms.errors.structureNotFound");
+      }
+    }
+    return resultErrorMessage(result, t);
+  };
 
   // DUPLICATE_NAME maps to the `term_name` field (classTermsApi.ts) — since
   // client-side validation already guarantees term_name is non-empty
@@ -368,13 +497,23 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
         next_term_fee: fee,
         term_type: formData.term_type as TermType,
       };
+      const structureId = createOffersStructure ? formData.assessment_structure_id : "";
+      if (structureId) input.assessment_structure_id = structureId;
       const result = await createClassTerms(input);
       setIsSaving(false);
 
       if (result.ok) {
         closePanel();
         await Promise.all(formData.class_ids.map(invalidateClass));
-        showToast(t("setup.classTerms.toast.created", { count: formData.class_ids.length }));
+        if (structureId) await invalidateExams();
+        showToast(
+          structureId
+            ? t("setup.classTerms.toast.createdWithStructure", {
+                count: formData.class_ids.length,
+                structure: structureName(structureId) ?? "",
+              })
+            : t("setup.classTerms.toast.created", { count: formData.class_ids.length }),
+        );
         return;
       }
       if (result.kind === "validation") {
@@ -384,7 +523,7 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
         }
         setFormErrors(fieldErrors);
       }
-      setGeneralError(resultErrorMessage(result, t));
+      setGeneralError(termErrorMessage(result));
       return;
     }
 
@@ -396,6 +535,11 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
       next_term_fee: fee,
       term_type: formData.term_type as TermType,
     };
+    // Only a real change is sent — a changed structure makes the backend create the term's General exams.
+    const nextStructureId = formData.assessment_structure_id || null;
+    const structureChanged =
+      editOffersStructure && !editStructureLocked && nextStructureId !== panel.row.assessment_structure_id;
+    if (structureChanged) update.assessment_structure_id = nextStructureId;
     const result = await updateClassTerm(panel.row.id, update);
     setIsSaving(false);
 
@@ -403,7 +547,12 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
       const classId = panel.row.class_id;
       closePanel();
       await invalidateClass(classId);
-      showToast(t("setup.classTerms.toast.updated"));
+      if (structureChanged) await invalidateExams();
+      showToast(
+        structureChanged && nextStructureId
+          ? t("setup.classTerms.toast.structureSet", { structure: structureName(nextStructureId) ?? "" })
+          : t("setup.classTerms.toast.updated"),
+      );
       return;
     }
     if (result.kind === "validation") {
@@ -413,7 +562,7 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
       }
       setFormErrors(fieldErrors);
     }
-    setGeneralError(resultErrorMessage(result, t));
+    setGeneralError(termErrorMessage(result));
   };
 
   const runDelete = async (row: ClassTerm) => {
@@ -426,7 +575,40 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
     showToast(resultErrorMessage(result, t), "error");
   };
 
+  // ----- "Set structure" on an existing General term with none -----
+  const [structureTarget, setStructureTarget] = useState<ClassTerm | null>(null);
+  const [structureChoice, setStructureChoice] = useState("");
+  const [structureError, setStructureError] = useState<string | null>(null);
+  const [isSettingStructure, setIsSettingStructure] = useState(false);
+  const openSetStructure = (row: ClassTerm) => {
+    setStructureTarget(row);
+    setStructureChoice(defaultStructureId);
+    setStructureError(null);
+  };
+  const confirmSetStructure = async () => {
+    if (!structureTarget) return;
+    if (!structureChoice) {
+      setStructureError(t("setup.classTerms.errors.structureRequired"));
+      return;
+    }
+    setIsSettingStructure(true);
+    setStructureError(null);
+    const result = await setClassTermStructure(structureTarget.id, structureChoice);
+    setIsSettingStructure(false);
+    if (!result.ok) {
+      setStructureError(termErrorMessage(result));
+      return;
+    }
+    const classId = structureTarget.class_id;
+    setStructureTarget(null);
+    await Promise.all([invalidateClass(classId), invalidateExams()]);
+    showToast(t("setup.classTerms.toast.structureSet", { structure: structureName(structureChoice) ?? "" }));
+  };
+
   const rowActions = (row: ClassTerm): RowAction<ClassTerm>[] => [
+    ...(isGeneralClass(row.class_id) && !row.assessment_structure_id
+      ? [{ key: "setStructure", label: t("setup.classTerms.actions.setStructure"), onClick: () => openSetStructure(row) }]
+      : []),
     { key: "edit", label: t("common.edit"), onClick: () => openEdit(row) },
     {
       key: "delete",
@@ -518,6 +700,19 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
                               ? ` · ${t("setup.classTerms.columns.fee")}: ${row.next_term_fee}`
                               : ""}
                           </p>
+                          {isGeneralClass(row.class_id) ? (
+                            row.assessment_structure_id ? (
+                              <p className="mt-0.5 truncate text-xs text-text-secondary">
+                                {t("setup.classTerms.structureLine", {
+                                  structure: structureName(row.assessment_structure_id) ?? "—",
+                                })}
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 truncate text-xs text-warning">
+                                {t("setup.classTerms.noStructureLine")}
+                              </p>
+                            )
+                          ) : null}
                         </div>
                         <div className="flex shrink-0 items-center gap-3">
                           {rowActions(row).map((action) => (
@@ -552,6 +747,41 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
         onConfirm={handleConfirm}
         onCancel={cancel}
       />
+
+      <ConfirmDialog
+        isOpen={!!structureTarget}
+        title={t("setup.classTerms.setStructure.title", { class: classById(structureTarget?.class_id ?? "")?.name ?? "" })}
+        message={t("setup.classTerms.setStructure.message")}
+        confirmLabel={t("setup.classTerms.actions.setStructure")}
+        isConfirming={isSettingStructure}
+        onConfirm={confirmSetStructure}
+        onCancel={() => setStructureTarget(null)}
+      >
+        {termStructures.length === 0 && structuresQuery.data?.ok ? (
+          <p className="text-xs text-text-muted">
+            {t("setup.classTerms.fields.structure.emptyHint")}{" "}
+            <Link
+              href="/admin/setup/assessment-configuration/assessment-types"
+              className="font-semibold text-accent hover:underline"
+            >
+              {t("setup.classTerms.fields.structure.emptyHintLink")}
+            </Link>
+          </p>
+        ) : (
+          <StructureSelect
+            id="class-term-set-structure"
+            value={structureChoice}
+            structures={termStructures}
+            disabled={isSettingStructure}
+            onChange={setStructureChoice}
+          />
+        )}
+        {structureError ? (
+          <div role="alert" className="rounded-md bg-error/10 px-3 py-2 text-sm text-error">
+            {structureError}
+          </div>
+        ) : null}
+      </ConfirmDialog>
 
       <SlideOverPanel
         isOpen={panel.mode !== "closed"}
@@ -663,6 +893,58 @@ function ClassTermsTable({ yearId }: { yearId: string }) {
                 hasError={!!formErrors.term_type}
                 error={formErrors.term_type}
               />
+
+              {panel.mode === "create" ? (
+                createOffersStructure ? (
+                  <div className="flex flex-col gap-1.5">
+                    {termStructures.length === 0 && structuresQuery.data?.ok ? (
+                      <p className="text-xs text-text-muted">
+                        {t("setup.classTerms.fields.structure.emptyHint")}{" "}
+                        <Link
+                          href="/admin/setup/assessment-configuration/assessment-types"
+                          className="font-semibold text-accent hover:underline"
+                        >
+                          {t("setup.classTerms.fields.structure.emptyHintLink")}
+                        </Link>
+                      </p>
+                    ) : (
+                      <>
+                        <StructureSelect
+                          id="class-term-structure"
+                          value={formData.assessment_structure_id}
+                          structures={termStructures}
+                          disabled={structuresQuery.isPending}
+                          onChange={pickStructure}
+                        />
+                        <p className="text-xs text-text-muted">{t("setup.classTerms.fields.structure.createHelper")}</p>
+                      </>
+                    )}
+                  </div>
+                ) : formData.class_ids.length > 0 && modeOf ? (
+                  <p className="rounded-md border border-border bg-background px-3 py-2 text-xs text-text-secondary">
+                    {t("setup.classTerms.fields.structure.britishHint")}
+                  </p>
+                ) : null
+              ) : editOffersStructure ? (
+                <div className="flex flex-col gap-1.5">
+                  <StructureSelect
+                    id="class-term-structure"
+                    value={formData.assessment_structure_id}
+                    structures={structureOptions(panel.mode === "edit" ? (panel.row.assessment_structure_id ?? "") : "")}
+                    disabled={editStructureLocked}
+                    onChange={(value) => setFormData((current) => ({ ...current, assessment_structure_id: value }))}
+                  />
+                  <p className="text-xs text-text-muted">
+                    {hasExamsQuery.isPending
+                      ? t("setup.classTerms.fields.structure.checking")
+                      : hasExamsQuery.isError || (hasExamsQuery.data && !hasExamsQuery.data.ok)
+                        ? t("setup.classTerms.fields.structure.checkFailed")
+                        : editStructureLocked
+                        ? t("setup.classTerms.fields.structure.lockedHelper")
+                        : t("setup.classTerms.fields.structure.editHelper")}
+                  </p>
+                </div>
+              ) : null}
 
               {panel.mode === "create" ? (
                 <div className="flex flex-col gap-1.5">

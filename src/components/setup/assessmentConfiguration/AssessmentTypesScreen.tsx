@@ -4,7 +4,10 @@ import { useTranslations } from "next-intl";
 import { CrudScreen } from "@/components/setup/CrudScreen";
 import type { ColumnDef } from "@/lib/setup/crudTypes";
 import type { ExportColumn } from "@/lib/export/exportTypes";
-import { assessmentStructuresService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
+import {
+  assessmentStructuresService,
+  assessmentStructuresUseMock,
+} from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
 import {
   componentContribution,
   structureTotal,
@@ -50,11 +53,14 @@ function componentSummary(row: AssessmentStructure): string {
  * structures must total 100. Grading itself lives in the Exam module, not
  * here. "Is Grade Book" marks a British Grade Book structure (fields
  * totalling 100) — offered on the Grade Book entry page, not on Manage
- * Exam Result. MOCK until the backend ships (assessmentStructuresApi.ts).
+ * Exam Result. LIVE on erp/assessment-structures (assessmentStructuresApi.ts;
+ * mock under the dev bypass). Every structure is graded on a grading scale
+ * (required by the backend; defaults to the school's General scale).
  *
  * Admin-only by location: Setup has no per-screen role guard (same as
  * every other Setup master) until the platform-wide /auth/me role claim
- * lands.
+ * lands. A teacher can read; a write comes back 403 and shows the generic
+ * "no permission" message.
  */
 export function AssessmentTypesScreen() {
   const t = useTranslations();
@@ -75,6 +81,8 @@ export function AssessmentTypesScreen() {
     // grade_based is selectable but not buildable until Stage 1b.
     if (data.mode === "grade_based") return { mode: k("errors.grade_based_not_ready") };
     const errors: Record<string, string> = {};
+    // Live: the backend requires a grading scale on every structure.
+    if (!assessmentStructuresUseMock && !data.grading_scale_id) errors.grading_scale_id = k("errors.grading_scale_required");
     for (const issue of validateStructureForm(data)) {
       const key = issueErrorKey(issue, data);
       if (!errors[key]) errors[key] = issueMessage(issue);

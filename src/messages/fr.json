@@ -857,6 +857,18 @@
         "allStatuses": "Tous les statuts"
       },
       "fields": {
+        "gradingScale": {
+          "label": "Barème de notation",
+          "placeholder": "Choisir un barème de notation",
+          "loading": "Chargement des barèmes…",
+          "option": "{name} ({type})",
+          "types": {
+            "general": "Général",
+            "attainment": "Acquis"
+          },
+          "helper": "Les résultats de cette structure sont notés selon ce barème. Une nouvelle structure part du barème Général par défaut de l'école.",
+          "loadFailed": "Impossible de charger les barèmes de notation. Réessayez avant d'enregistrer."
+        },
         "name": {
           "label": "Nom",
           "placeholder": "ex. Standard (CC 40 / Examen 60)"
@@ -928,6 +940,9 @@
         "message": "« {name} » et ses composantes seront supprimés. Cette action est irréversible."
       },
       "errors": {
+        "grading_scale_required": "Choisissez un barème de notation.",
+        "components_too_many": "Une structure peut avoir au plus 20 composantes.",
+        "subfields_too_many": "Une composante peut avoir au plus 20 sous-champs.",
         "fixBeforeSave": "Corrigez les problèmes signalés avant d'enregistrer.",
         "grade_based_not_ready": "Les structures par niveaux ne peuvent pas encore être enregistrées. Passez en mode Par composantes.",
         "name_required": "Saisissez un nom.",
@@ -1122,6 +1137,15 @@
       }
     },
     "classTerms": {
+      "actions": {
+        "setStructure": "Définir la structure"
+      },
+      "setStructure": {
+        "title": "Définir la structure d'évaluation : {class}",
+        "message": "Définir une structure crée maintenant les examens Généraux de ce trimestre, un par composante. Elle ne peut plus changer une fois que le trimestre a des examens."
+      },
+      "structureLine": "Structure : {structure}",
+      "noStructureLine": "Aucune structure d'évaluation, donc pas encore d'examens Généraux",
       "title": "Trimestres de classe",
       "subtitle": "Trimestres appliqués à chaque classe cette année académique",
       "addNew": "Ajouter un trimestre",
@@ -1151,6 +1175,19 @@
         "editTitle": "Modifier le trimestre"
       },
       "fields": {
+        "structure": {
+          "label": "Structure d'évaluation",
+          "none": "Aucune structure",
+          "defaultOption": "{name} (par défaut)",
+          "createHelper": "Les examens Généraux des classes sélectionnées sont créés à partir de cette structure dès l'enregistrement du trimestre, un par composante.",
+          "editHelper": "La modifier crée les examens Généraux de ce trimestre à partir de la nouvelle structure dès l'enregistrement.",
+          "lockedHelper": "Ce trimestre a déjà des examens : sa structure ne peut plus changer. Supprimez d'abord ses examens dans la Liste des examens.",
+          "checking": "Vérification des examens de ce trimestre…",
+          "checkFailed": "Impossible de vérifier les examens de ce trimestre : sa structure ne peut pas être modifiée pour le moment.",
+          "britishHint": "Une classe britannique est sélectionnée : aucune structure d'évaluation n'est définie (les examens britanniques sont créés automatiquement). Pour donner une structure aux classes Générales, ajoutez-les séparément ou utilisez ensuite « Définir la structure » sur leurs trimestres.",
+          "emptyHint": "Aucune structure d'évaluation Générale active pour le moment.",
+          "emptyHintLink": "En créer une dans Types d'évaluation"
+        },
         "academicYear": { "label": "Année académique" },
         "class": { "label": "Classe" },
         "termName": { "label": "Nom du trimestre", "placeholder": "ex. Premier trimestre 2026" },
@@ -1168,6 +1205,11 @@
         }
       },
       "errors": {
+        "structureRequired": "Choisissez une structure d'évaluation.",
+        "structureLocked": "Ce trimestre a déjà des examens : sa structure ne peut être ni définie ni modifiée. S'ils ont été ajoutés à la main dans la Liste des examens, supprimez-les d'abord, puis définissez la structure.",
+        "structureHandMadeExams": "Ce trimestre a des examens Généraux ajoutés à la main, non liés à une composante. Supprimez-les d'abord dans la Liste des examens, puis définissez la structure.",
+        "structureModeMismatch": "Cette structure ne correspond pas au mode de la classe. Une classe britannique ne peut pas recevoir une structure d'évaluation Générale.",
+        "structureNotFound": "Cette structure d'évaluation n'existe plus. Actualisez et choisissez-en une autre.",
         "yearRequired": "Sélectionnez une année académique",
         "termNameRequired": "Saisissez un nom pour ce trimestre",
         "startDateRequired": "Saisissez une date de début",
@@ -1185,6 +1227,8 @@
         "message": "Ceci supprimera le trimestre de {class}. Cette action est irréversible."
       },
       "toast": {
+        "createdWithStructure": "Trimestre créé pour {count, plural, one {# classe} other {# classes}}. Les examens Généraux ont été créés à partir de {structure}.",
+        "structureSet": "Structure définie : {structure}. Les examens Généraux du trimestre ont été créés dans la Liste des examens.",
         "created": "Trimestre créé pour {count, plural, one {# classe} other {# classes}}.",
         "updated": "Trimestre mis à jour",
         "deleted": "Trimestre supprimé"

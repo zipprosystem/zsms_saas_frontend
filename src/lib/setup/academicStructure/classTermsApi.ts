@@ -47,6 +47,22 @@ import type { CrudResult } from "@/lib/setup/crudTypes";
  *     checklist is still scoped to active classes only, per the product
  *     spec (a NEW term shouldn't be applied to an inactive class).
  *
+ * ASSESSMENT STRUCTURE (backend 7e1ec0a, Exam v2.5 decision B):
+ * `assessment_structure_id` (uuid | null) is on the read model, on POST
+ * (ONE id for the whole class_ids batch) and on the partial PUT. It is
+ * the ONLY thing that makes General exams exist: once a General class
+ * term has a structure, the backend auto-creates its exams (one per
+ * component) right after the write — on POST for the new terms, and on a
+ * PUT that actually CHANGES the structure. Nothing is ever inferred from
+ * the default structure. The id must be an active structure of the
+ * class's mode (409 EXAM_MODE_MISMATCH: a British class can't take a
+ * General structure), and once a term has exams its structure is locked
+ * (409 CLASS_TERM_STRUCTURE_LOCKED — delete the exams first). The
+ * post-write auto-create never fails the request: a term whose existing
+ * General exams aren't linked to a component is skipped server-side
+ * (GENERAL_EXAMS_NOT_COMPONENT_LINKED is only returned by the strict POST
+ * erp/exams/auto-create, which this app doesn't call).
+ *
  * Error codes: DUPLICATE_NAME (flagged as uncertain whether this even
  * applies to term_name — included defensively, harmless if it never
  * fires) -> `term_name` field. CLASS_NOT_FOUND / CLASS_INACTIVE (on
@@ -70,6 +86,8 @@ export type ClassTerm = {
   next_term_start_date: string;
   next_term_fee: number | null;
   term_type: TermType;
+  /** The term's assessment structure (General classes); null = none, so no General exams yet. */
+  assessment_structure_id: string | null;
 };
 
 export type ClassTermCreateInput = {
@@ -81,6 +99,8 @@ export type ClassTermCreateInput = {
   next_term_start_date: string;
   next_term_fee: number | null;
   term_type: TermType;
+  /** Omitted = none (British classes, or none picked). One id for every class in the batch. */
+  assessment_structure_id?: string;
 };
 
 export type ClassTermUpdateInput = {
@@ -90,7 +110,19 @@ export type ClassTermUpdateInput = {
   next_term_start_date: string;
   next_term_fee: number | null;
   term_type: TermType;
+  /** Sent only when it CHANGES (a change creates the General exams); omitted = keep the stored one. */
+  assessment_structure_id?: string | null;
 };
+
+/** Structure-related codes a screen tells apart (CrudResult conflict `code`). */
+export const CLASS_TERM_STRUCTURE_CODES = {
+  locked: "CLASS_TERM_STRUCTURE_LOCKED",
+  notComponentLinked: "GENERAL_EXAMS_NOT_COMPONENT_LINKED",
+  modeMismatch: "EXAM_MODE_MISMATCH",
+  structureNotFound: "ASSESSMENT_STRUCTURE_NOT_FOUND",
+} as const;
+
+const STRUCTURE_CONFLICT_CODES = new Set<string>(Object.values(CLASS_TERM_STRUCTURE_CODES));
 
 /** Shared by the useQueries construction in ClassTermsScreen.tsx and every post-mutation invalidateQueries call, so they can never drift apart. */
 export function classTermsQueryKey(classId: string): readonly unknown[] {
@@ -128,6 +160,9 @@ function toResult<T>(response: Response, body: unknown): CrudResult<T> {
   if (code === "CLASS_NOT_FOUND" || code === "CLASS_INACTIVE" || code === "TERM_NOT_FOUND") {
     return { ok: false, kind: "conflict", message: message ?? undefined };
   }
+  if (code && STRUCTURE_CONFLICT_CODES.has(code)) {
+    return { ok: false, kind: "conflict", message: message ?? undefined, code };
+  }
   if (code === "FORBIDDEN" || code === "UNAUTHORIZED") {
     return { ok: false, kind: "forbidden", message: message ?? undefined };
   }
@@ -144,9 +179,14 @@ function toResult<T>(response: Response, body: unknown): CrudResult<T> {
   return { ok: false, kind: "server", message: message ?? undefined, status: response.status };
 }
 
+/** Rows are used as sent, plus a null structure when a row has none (never undefined). */
+function normalizeTerm(row: ClassTerm): ClassTerm {
+  return { ...row, assessment_structure_id: row.assessment_structure_id ?? null };
+}
+
 function extractTermList(body: unknown): ClassTerm[] {
   const items = (body as { data?: { items?: unknown } } | null)?.data?.items;
-  return Array.isArray(items) ? (items as ClassTerm[]) : [];
+  return Array.isArray(items) ? (items as ClassTerm[]).map(normalizeTerm) : [];
 }
 
 /** The queryFn for each of useQueries' per-class queries in ClassTermsScreen.tsx. */
@@ -224,7 +264,32 @@ export async function updateClassTerm(id: string, data: ClassTermUpdateInput): P
   if (!response.ok) return toResult(response, body);
   const updated = (body as { data?: ClassTerm } | null)?.data;
   if (!updated) return { ok: false, kind: "server" };
-  return { ok: true, data: updated };
+  return { ok: true, data: normalizeTerm(updated) };
+}
+
+/**
+ * The existing-terms "Set structure" action: a partial PUT carrying ONLY
+ * assessment_structure_id. On a General term the backend creates the
+ * term's exams from it straight after (see the header).
+ */
+export async function setClassTermStructure(id: string, structureId: string): Promise<CrudResult<ClassTerm>> {
+  if (DEV_AUTH_BYPASS) return { ok: false, kind: "devBypassUnavailable" };
+
+  let response: Response;
+  try {
+    response = await apiFetch(`${CLASS_TERMS_PATH}/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ assessment_structure_id: structureId }),
+    });
+  } catch {
+    return { ok: false, kind: "network" };
+  }
+
+  const body = await parseBody(response);
+  if (!response.ok) return toResult(response, body);
+  const updated = (body as { data?: ClassTerm } | null)?.data;
+  if (!updated) return { ok: false, kind: "server" };
+  return { ok: true, data: normalizeTerm(updated) };
 }
 
 export async function removeClassTerm(id: string): Promise<CrudResult<void>> {

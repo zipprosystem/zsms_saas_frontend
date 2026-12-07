@@ -499,3 +499,13 @@ export function completeExam(examId: string): Promise<CrudResult<Exam>> {
 export function deleteExam(examId: string): Promise<CrudResult<void>> {
   return send("DELETE", `erp/exams/${encodeURIComponent(examId)}`, undefined, () => undefined);
 }
+
+/**
+ * Whether a class term holds any exam yet (live: drafts included for an
+ * exam manager, which a structure-assigning admin is). Class Terms uses it
+ * to show the term's structure read-only: the backend locks a term's
+ * structure once it has exams (409 CLASS_TERM_STRUCTURE_LOCKED).
+ */
+export function termHasExams(termId: string): Promise<CrudResult<boolean>> {
+  return send("GET", `erp/exams?term_id=${encodeURIComponent(termId)}&page=1&limit=1`, undefined, (data) => arr(rec(data).items).length > 0);
+}
