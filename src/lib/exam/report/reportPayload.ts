@@ -433,10 +433,15 @@ export const CLASS_PDF_STATUSES = ["queued", "processing", "ready", "failed", "u
 export type ClassPdfStatus = (typeof CLASS_PDF_STATUSES)[number];
 export type ClassPdfJob = { job_id: string | null; status: ClassPdfStatus; download_url: string | null; message: string | null };
 
+/** Who opens the viewer: View Results (EXAM_LIVE.results) or Report Progression (EXAM_LIVE.rpViewer). */
+export type ReportPayloadDomain = "results" | "rpViewer";
+
 export const reportQueryKeys = {
   /** Every report payload — invalidated when a school setting the payload carries (attainment_display) changes. */
   all: ["exam", "results", "report"] as const,
-  payload: (studentId: string, termId: string, variant: ReportVariant | null) => ["exam", "results", "report", studentId, termId, variant] as const,
+  /** Keyed by domain too, so a live payload and a mock one never share a cache entry. */
+  payload: (domain: ReportPayloadDomain, studentId: string, termId: string, variant: ReportVariant | null) =>
+    ["exam", "results", "report", domain, studentId, termId, variant] as const,
 };
 
 // ---------------------------------------------------------------------------
@@ -471,10 +476,15 @@ function classPdfFromWire(value: unknown): ClassPdfJob | null {
 // Calls (examApi's transport: EXAM_LIVE.results flips them)
 // ---------------------------------------------------------------------------
 
-export function getReportPayload(studentId: string, termId: string, variant: ReportVariant | null): Promise<CrudResult<ReportPayload>> {
+export function getReportPayload(
+  studentId: string,
+  termId: string,
+  variant: ReportVariant | null,
+  domain: ReportPayloadDomain = "results",
+): Promise<CrudResult<ReportPayload>> {
   const query = new URLSearchParams({ term_id: termId });
   if (variant) query.set("variant", variant);
-  return examSend("GET", `erp/results/${encodeURIComponent(studentId)}/report?${query}`, undefined, reportFromWire);
+  return examSender(domain)("GET", `erp/results/${encodeURIComponent(studentId)}/report?${query}`, undefined, reportFromWire);
 }
 
 export function generateClassReportPdf(armId: string, termId: string): Promise<CrudResult<ClassPdfJob>> {

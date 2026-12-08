@@ -12,7 +12,7 @@ import { SettingsCard, SettingsField } from "@/components/settings/SettingsCard"
 import { EditSchoolIdentityPanel } from "@/components/settings/EditSchoolIdentityPanel";
 import { BrandingPanel } from "@/components/settings/BrandingPanel";
 import { GeneralBehaviourPanel } from "@/components/settings/GeneralBehaviourPanel";
-import { reportProgressionQueryKeys } from "@/lib/exam/reportProgression/reportProgressionApi";
+import { invalidateReportProgression } from "@/lib/exam/reportProgression/reportProgressionApi";
 import { reportQueryKeys } from "@/lib/exam/report/reportPayload";
 import { RegionalSettingsPanel } from "@/components/settings/RegionalSettingsPanel";
 import { QuestionBankPanel } from "@/components/settings/QuestionBankPanel";
@@ -489,7 +489,7 @@ function SettingsContent() {
           const before = settings.general_behaviour;
           const after = updated.general_behaviour;
           if (after.attendance_sessions_per_day !== before.attendance_sessions_per_day || [...after.working_days].sort().join() !== [...before.working_days].sort().join()) {
-            void queryClient.invalidateQueries({ queryKey: reportProgressionQueryKeys.all });
+            invalidateReportProgression(queryClient);
             void queryClient.invalidateQueries({ queryKey: reportQueryKeys.all });
           }
           closeEditPanel();

@@ -5,14 +5,15 @@ import type { Exam } from "@/lib/exam/examTypes";
 import type { MissingItem, ProgressionPoint, PublishStatusFilter } from "@/lib/exam/reportProgression/reportProgressionApi";
 import type { TraitScaleLevel } from "@/lib/exam/reportProgression/studentTraitsApi";
 
-const examSend = examSender("reportProgression");
+/** View Details — its own domain, EXAM_LIVE.rpStudentEntry. */
+const examSend = examSender("rpStudentEntry");
 
 /**
  * REPORT PROGRESSION — Stage 2: student-wise entry (View Details, Figma
  * 2499:354994). One student's report for a term × point: their marks for
  * every subject (the SAME subject_mark rows as Manage Exam Result /
  * Academic Report — see examApi.ts "STUDENT-WISE") plus the report-only
- * fields their template prints. Same transport / EXAM_LIVE.reportProgression as Exam.
+ * fields their template prints. Same transport as Exam; EXAM_LIVE.rpStudentEntry flips it.
  *
  * PROPOSED REST contract (names are proposals — reconcile with Muntajir):
  *
@@ -166,8 +167,16 @@ export type SaveReportFieldsInput = {
   comment_grades?: Partial<Record<CommentGradeRole, string | null>>;
 };
 
+/** rpStudentEntry's own key namespace (not shared with the other Report Progression flags). */
+export const studentEntryQueryKeys = {
+  all: ["exam", "rp-entry"] as const,
+  /** The entry screen's scoped class list (the "search student" jump) — the mock class-level read, on this flag. */
+  classList: (classId: string, termId: string, point: ProgressionPoint, status: PublishStatusFilter) =>
+    ["exam", "rp-entry", "class", classId, termId, point, status] as const,
+};
+
 export const studentEntryQueryKey = (studentId: string, termId: string, point: ProgressionPoint, status: PublishStatusFilter) =>
-  ["exam", "report-progression", "student", studentId, termId, point, status] as const;
+  ["exam", "rp-entry", "student", studentId, termId, point, status] as const;
 
 function rec(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};

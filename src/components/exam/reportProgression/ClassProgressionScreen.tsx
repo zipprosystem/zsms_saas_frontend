@@ -17,6 +17,7 @@ import { StudentReportViewer } from "@/components/exam/results/StudentReportView
 import { REPORT_PROGRESSION_HREF, reportProgressionClassHref } from "@/components/exam/examTabsConfig";
 import {
   getClassProgression,
+  invalidateReportProgression,
   isProgressionPoint,
   isPublishStatusFilter,
   PUBLISH_STATUS_FILTERS,
@@ -114,7 +115,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
       showToast(k(`toast.${action}`, { count: ids.length }));
       setSelected(new Set());
       setPendingPublish(null);
-      void queryClient.invalidateQueries({ queryKey: reportProgressionQueryKeys.all });
+      invalidateReportProgression(queryClient);
     },
     onError: () => showToast(k("toast.failed"), "error"),
   });
@@ -289,7 +290,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         {data ? <p className="text-sm text-text-secondary">{k("class.subtitle", { term: data.term_name, point: k(`points.${point}`) })}</p> : null}
       </div>
 
-      <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={setActingAs} />
+      <MockActingAsPicker domain="rpProgress" value={actingAs} onChange={setActingAs} />
 
       {data?.subject_scoped ? <Notice>{data.can_manage ? k("class.mixedScope") : k("class.subjectScope")}</Notice> : null}
 
@@ -395,6 +396,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         termId={termId}
         isOpen={report.open}
         defaultVariant={variantOfPoint(point)}
+        domain="rpViewer"
         onClose={() => setReport((current) => ({ ...current, open: false }))}
       />
     </div>

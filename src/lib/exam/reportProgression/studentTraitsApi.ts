@@ -2,13 +2,14 @@ import type { CrudResult } from "@/lib/setup/crudTypes";
 import { examSender } from "@/lib/exam/examApi";
 import type { TraitMasterKind } from "@/lib/setup/assessmentConfiguration/traitMastersApi";
 
-const examSend = examSender("reportProgression");
+/** Psychomotor / Affective — its own domain, EXAM_LIVE.rpTraits. */
+const examSend = examSender("rpTraits");
 
 /**
  * REPORT PROGRESSION — Stage 3: Psychomotor Skill / Affective Domain
  * ratings, student-wise (Figma 2499:352523 / 2499:352196). One modal per
  * kind on the student entry (View Details), General classes, EXAM point
- * only. Same transport / EXAM_LIVE.reportProgression as Exam.
+ * only. Same transport as Exam; EXAM_LIVE.rpTraits flips it.
  *
  * Storage: the student's trait_assessment for the term (the same record
  * the Results traits panel and the report payload read): ratings keyed by
@@ -70,8 +71,11 @@ export type SaveStudentTraitsInput = {
   ratings: Record<string, string | null>;
 };
 
+/** rpTraits' own key namespace. */
+export const studentTraitsQueryKeys = { all: ["exam", "rp-traits"] as const };
+
 export const studentTraitsQueryKey = (studentId: string, termId: string, kind: StudentTraitKind) =>
-  ["exam", "report-progression", "traits", studentId, termId, kind] as const;
+  ["exam", "rp-traits", studentId, termId, kind] as const;
 
 function rec(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};

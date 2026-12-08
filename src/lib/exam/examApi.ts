@@ -183,7 +183,23 @@ export const EXAM_LIVE = {
    */
   academicReport: false,
   gradeBook: false,
-  reportProgression: false,
+  /*
+   * Report Progression — split per screen (2026-12-08) so each flips on its
+   * own; every one has its own sender, query-key namespace and acting-as
+   * domain (reportProgression/*Api.ts). Live contract: backend 9b2f4ea.
+   */
+  /** Landing (per-arm cards + progression %) and the arm view's rows — READ only. */
+  rpProgress: false,
+  /** View Details: the student-wise entry, its marks pivot and report-only fields. */
+  rpStudentEntry: false,
+  /** Psychomotor / Affective ratings (and British comment grades) on the entry. */
+  rpTraits: false,
+  /** Publish / Unpublish / Stamp, report-card generation and View PDF. */
+  rpPublish: false,
+  /** The inline View Report viewer opened from Report Progression. */
+  rpViewer: false,
+  /** HELD — no delivery route; do not wire. Send Result to Parent stays on the mock. */
+  rpSend: false,
   /** Setup › Grades, Progress Grades, trait masters. */
   grades: false,
   /**
@@ -558,7 +574,8 @@ const LIVE_PAGE_LIMIT = 200;
 /** Safety stop for the page walks. */
 const LIVE_MAX_PAGES = 50;
 
-async function walkLive<T>(domain: ExamDomain, path: string, read: (item: unknown) => T): Promise<CrudResult<T[]>> {
+/** GET every page of a live paged list (limit LIVE_PAGE_LIMIT, stops at has_more false). */
+export async function walkLive<T>(domain: ExamDomain, path: string, read: (item: unknown) => T): Promise<CrudResult<T[]>> {
   const items: T[] = [];
   for (let page = 1; page <= LIVE_MAX_PAGES; page += 1) {
     const joiner = path.includes("?") ? "&" : "?";
@@ -712,9 +729,9 @@ function studentSheetFromWire(value: unknown): StudentMarksSheet | null {
 export const studentMarksQueryKey = (examId: string, studentId: string) => ["exam", "marks", "student", examId, studentId] as const;
 
 export function getStudentMarks(examId: string, studentId: string): Promise<CrudResult<StudentMarksSheet>> {
-  return send("reportProgression", "GET", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, undefined, studentSheetFromWire);
+  return send("rpStudentEntry", "GET", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, undefined, studentSheetFromWire);
 }
 
 export function saveStudentMarks(examId: string, studentId: string, input: SaveStudentMarksInput): Promise<CrudResult<StudentMarksSheet>> {
-  return send("reportProgression", "PUT", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, input, studentSheetFromWire);
+  return send("rpStudentEntry", "PUT", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, input, studentSheetFromWire);
 }

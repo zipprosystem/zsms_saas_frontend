@@ -1,14 +1,22 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type { CrudResult } from "@/lib/setup/crudTypes";
 import { examSender } from "@/lib/exam/examApi";
 import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
+import { studentEntryQueryKeys } from "@/lib/exam/reportProgression/studentEntryApi";
 import type { CommentGradeRole, CommentRole, ProgressionSection, ProgressionSectionKey } from "@/lib/exam/reportProgression/studentEntryApi";
+import { studentTraitsQueryKeys } from "@/lib/exam/reportProgression/studentTraitsApi";
+import { sendToParentQueryKeys } from "@/lib/exam/reportProgression/sendToParentApi";
 
-const examSend = examSender("reportProgression");
+/** Landing + class / arm view reads — EXAM_LIVE.rpProgress. */
+const progressSend = examSender("rpProgress");
+/** Publish / Unpublish / Stamp — EXAM_LIVE.rpPublish. */
+const publishSend = examSender("rpPublish");
 
 /**
  * REPORT PROGRESSION — Stage 1: the publish surface (Academics › Exam ›
- * Report Progression). Same transport as the rest of Exam (examApi's
- * EXAM_LIVE.reportProgression flag flips it; the dev-bypass guard applies).
+ * Report Progression). Same transport as the rest of Exam; the reads ride
+ * EXAM_LIVE.rpProgress, the publish actions EXAM_LIVE.rpPublish (the
+ * dev-bypass guard applies).
  *
  * A report is per student × term × POINT: "ca" (the CA / Half-Term report;
  * British: the term's A point, Progress) or "exam" (the Exam / End-of-Term
@@ -177,12 +185,24 @@ export type ClassProgression = {
 
 export type ProgressionAction = "publish" | "unpublish" | "stamp";
 
+/** rpProgress' own key namespace (landing + class / arm view). */
 export const reportProgressionQueryKeys = {
-  all: ["exam", "report-progression"] as const,
-  classes: (yearId: string, termId: string, point: ProgressionPoint) => ["exam", "report-progression", "classes", yearId, termId, point] as const,
+  all: ["exam", "rp-progress"] as const,
+  classes: (yearId: string, termId: string, point: ProgressionPoint) => ["exam", "rp-progress", "classes", yearId, termId, point] as const,
   classView: (classId: string, termId: string, point: ProgressionPoint, status: PublishStatusFilter) =>
-    ["exam", "report-progression", "class", classId, termId, point, status] as const,
+    ["exam", "rp-progress", "class", classId, termId, point, status] as const,
 };
+
+/**
+ * Refresh every Report Progression read (progress, entry, traits, send) —
+ * what invalidating the one shared ["exam", "report-progression"] key did
+ * before the flags were split.
+ */
+export function invalidateReportProgression(queryClient: QueryClient): void {
+  for (const queryKey of [reportProgressionQueryKeys.all, studentEntryQueryKeys.all, studentTraitsQueryKeys.all, sendToParentQueryKeys.all]) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+}
 
 /** Each completeness section's share of the bar (see COMPLETENESS above). FLAGGED: proposed weights. */
 export const PROGRESSION_SECTION_WEIGHTS: Record<ProgressionSectionKey, number> = { scores: 60, comments: 20, attendance: 10, traits: 10 };
@@ -245,20 +265,31 @@ export function getProgressionClasses(yearId: string, termId: string, point: Pro
   const query = new URLSearchParams({ point });
   if (yearId) query.set("academic_year_id", yearId);
   if (termId) query.set("term_id", termId);
-  return examSend("GET", `erp/report-progression/classes?${query}`, undefined, classesFromWire);
+  return progressSend("GET", `erp/report-progression/classes?${query}`, undefined, classesFromWire);
 }
 
-export function getClassProgression(classId: string, termId: string, point: ProgressionPoint, status: PublishStatusFilter): Promise<CrudResult<ClassProgression>> {
+/**
+ * The class-level list (mock contract). `domain`: the class view reads it on
+ * rpProgress; the student entry's "search student" jump on rpStudentEntry,
+ * so it stays with the entry while that flag is off.
+ */
+export function getClassProgression(
+  classId: string,
+  termId: string,
+  point: ProgressionPoint,
+  status: PublishStatusFilter,
+  domain: "rpProgress" | "rpStudentEntry" = "rpProgress",
+): Promise<CrudResult<ClassProgression>> {
   const query = new URLSearchParams({ point, status });
   if (termId) query.set("term_id", termId);
-  return examSend("GET", `erp/report-progression/classes/${encodeURIComponent(classId)}?${query}`, undefined, classViewFromWire);
+  return examSender(domain)("GET", `erp/report-progression/classes/${encodeURIComponent(classId)}?${query}`, undefined, classViewFromWire);
 }
 
 export function runProgressionAction(
   action: ProgressionAction,
   input: { term_id: string; point: ProgressionPoint; student_ids: string[] },
 ): Promise<CrudResult<ProgressionStudent[]>> {
-  return examSend("POST", `erp/report-progression/${action}`, input, rowsFromWire);
+  return publishSend("POST", `erp/report-progression/${action}`, input, rowsFromWire);
 }
 
 /**

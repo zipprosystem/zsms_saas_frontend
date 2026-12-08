@@ -134,7 +134,7 @@ export function ReportProgressionScreen() {
         <h2 className="text-lg font-semibold text-text-primary">{k("title")}</h2>
         <p className="text-sm text-text-secondary">{k("subtitle")}</p>
       </div>
-      <MockActingAsPicker domain="reportProgression"
+      <MockActingAsPicker domain="rpProgress"
         value={actingAs}
         onChange={(id) => {
           setActingAs(id);
