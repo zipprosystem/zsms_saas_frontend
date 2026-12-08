@@ -35,7 +35,7 @@ import {
 } from "@/lib/hr/hrTypes";
 import { StaffsHeader } from "@/components/hr/StaffsHeader";
 import { StaffTypeTabs, type StaffListView } from "@/components/hr/StaffTypeTabs";
-import { ClassArmChip, StaffAvatar, StaffStatusBadge } from "@/components/hr/StaffBadges";
+import { ClassArmChip, groupSubjectsByArm, StaffAvatar, StaffStatusBadge } from "@/components/hr/StaffBadges";
 import { useHrReferenceData } from "@/components/hr/useHrReferenceData";
 import { clampToStaffStep, type StaffWizardStep } from "@/components/hr/wizard/staffForm";
 import { StaffRowActionsMenu } from "@/components/hr/StaffRowActionsMenu";
@@ -295,13 +295,8 @@ export function StaffsScreen() {
   const armLabel = (classId: string, sectionId: string) =>
     t("hr.staffs.classArm", { className: refs.className(classId), armName: refs.armName(sectionId) });
 
-  const subjectGroups = (staff: Staff) => {
-    const bySubject = new Map<string, Staff["subject_assignments"]>();
-    for (const assignment of staff.subject_assignments) {
-      bySubject.set(assignment.subject_id, [...(bySubject.get(assignment.subject_id) ?? []), assignment]);
-    }
-    return Array.from(bySubject.entries());
-  };
+  const armGroups = (staff: Staff) => groupSubjectsByArm(staff.subject_assignments);
+  const subjectList = (subjectIds: string[]) => subjectIds.map(refs.subjectName).join(", ");
 
   const actionLink = "text-sm font-semibold text-accent hover:underline disabled:opacity-50";
 
@@ -362,22 +357,14 @@ export function StaffsScreen() {
       header: t("hr.staffs.columns.subjects"),
       className: "min-w-[180px]",
       render: (row) => {
-        const groups = subjectGroups(row);
+        const groups = armGroups(row);
         if (groups.length === 0) return "—";
         return (
           <div className="flex flex-col gap-2">
-            {groups.map(([subjectId, assignments]) => (
-              <div key={subjectId} className="flex flex-col gap-1">
-                <span>{refs.subjectName(subjectId)}</span>
-                <div className="flex flex-wrap gap-1">
-                  {assignments.map((assignment) => (
-                    <ClassArmChip
-                      key={`${assignment.class_id}-${assignment.section_id}`}
-                      label={armLabel(assignment.class_id, assignment.section_id)}
-                      colorIndex={refs.classIndex(assignment.class_id)}
-                    />
-                  ))}
-                </div>
+            {groups.map((group) => (
+              <div key={group.key} className="flex flex-col items-start gap-1">
+                <ClassArmChip label={armLabel(group.classId, group.sectionId)} colorIndex={refs.classIndex(group.classId)} />
+                <span className="pl-1 text-text-secondary">{subjectList(group.subjectIds)}</span>
               </div>
             ))}
           </div>
@@ -416,8 +403,8 @@ export function StaffsScreen() {
           {
             header: t("hr.staffs.columns.subjects"),
             value: (row: Staff) =>
-              subjectGroups(row)
-                .map(([subjectId, assignments]) => `${refs.subjectName(subjectId)} (${assignments.map((a) => armLabel(a.class_id, a.section_id)).join(", ")})`)
+              armGroups(row)
+                .map((group) => `${armLabel(group.classId, group.sectionId)}: ${subjectList(group.subjectIds)}`)
                 .join("; "),
           },
         ]),

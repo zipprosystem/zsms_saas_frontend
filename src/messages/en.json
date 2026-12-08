@@ -1969,7 +1969,8 @@
           "label": "Subject",
           "placeholder": "Select subject",
           "searchPlaceholder": "Search subjects…",
-          "noMatches": "No matching subjects for this class"
+          "noMatches": "No matching subjects for this class",
+          "selectClassFirst": "Select a class first"
         },
         "country": {
           "label": "Country",

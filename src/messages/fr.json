@@ -1977,7 +1977,8 @@
           "label": "Matière",
           "placeholder": "Choisir une matière",
           "searchPlaceholder": "Rechercher une matière…",
-          "noMatches": "Aucune matière correspondante pour cette classe"
+          "noMatches": "Aucune matière correspondante pour cette classe",
+          "selectClassFirst": "Choisissez d'abord une classe"
         },
         "country": {
           "label": "Pays",
