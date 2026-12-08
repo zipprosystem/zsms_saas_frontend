@@ -149,29 +149,32 @@ export function ArmCardsView({
                     <h4 className="text-base font-semibold text-text-primary">{k("armName", { class: item.class_name, arm: item.arm_name })}</h4>
                     <p className="text-xs text-text-muted">{t(`exam.results.modes.${item.assessment_mode}`)}</p>
                   </div>
-                  <dl className="grid grid-cols-2 gap-3">
-                    <div className="flex flex-col gap-0.5">
-                      <dt className="text-xs text-text-muted">{k("card.students")}</dt>
-                      <dd className="text-lg font-semibold text-text-primary">{item.student_count}</dd>
-                    </div>
-                    {variant === "broadsheet" ? (
+                  {/* Live View Results cards carry no counts (entry-options has none): no stats block. */}
+                  {item.student_count === null ? null : (
+                    <dl className="grid grid-cols-2 gap-3">
                       <div className="flex flex-col gap-0.5">
-                        <dt className="text-xs text-text-muted">{t("exam.broadSheet.card.subjects")}</dt>
-                        <dd className="text-lg font-semibold text-text-primary">{item.subject_count}</dd>
+                        <dt className="text-xs text-text-muted">{k("card.students")}</dt>
+                        <dd className="text-lg font-semibold text-text-primary">{item.student_count}</dd>
                       </div>
-                    ) : (
-                      <div className="flex flex-col gap-0.5">
-                        <dt className="text-xs text-text-muted">{k("card.classAverage")}</dt>
-                        <dd className="text-lg font-semibold text-text-primary">
-                          {item.assessment_mode === "grade_based" ? (
-                            <span className="text-sm font-medium text-text-muted">{k("card.gradeBased")}</span>
-                          ) : (
-                            n(item.class_average)
-                          )}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
+                      {variant === "broadsheet" ? (
+                        <div className="flex flex-col gap-0.5">
+                          <dt className="text-xs text-text-muted">{t("exam.broadSheet.card.subjects")}</dt>
+                          <dd className="text-lg font-semibold text-text-primary">{item.subject_count ?? "—"}</dd>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-0.5">
+                          <dt className="text-xs text-text-muted">{k("card.classAverage")}</dt>
+                          <dd className="text-lg font-semibold text-text-primary">
+                            {item.assessment_mode === "grade_based" ? (
+                              <span className="text-sm font-medium text-text-muted">{k("card.gradeBased")}</span>
+                            ) : (
+                              n(item.class_average)
+                            )}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
                   <Link
                     href={armHref(item)}
                     className="mt-auto inline-flex h-10 items-center justify-center rounded-md bg-accent px-4 text-sm font-medium text-on-accent transition-colors hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"

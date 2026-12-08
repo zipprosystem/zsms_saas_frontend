@@ -3803,6 +3803,8 @@
         "full": "{role} · full report",
         "fullHelp": "You see every subject on these reports.",
         "own": "{role} · your subjects only ({subjects})",
+        "fullNoRole": "Full report",
+        "ownNoRole": "Your subjects only ({subjects})",
         "ownHelp": "On these reports you see only the subjects you teach; the others are greyed out."
       },
       "traits": {

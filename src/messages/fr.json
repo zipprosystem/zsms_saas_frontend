@@ -3811,6 +3811,8 @@
         "full": "{role} · bulletin complet",
         "fullHelp": "Vous voyez toutes les matières de ces bulletins.",
         "own": "{role} · vos matières uniquement ({subjects})",
+        "fullNoRole": "Bulletin complet",
+        "ownNoRole": "Vos matières uniquement ({subjects})",
         "ownHelp": "Sur ces bulletins, vous ne voyez que les matières que vous enseignez ; les autres sont grisées."
       },
       "traits": {

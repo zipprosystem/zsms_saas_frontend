@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
-import { getResultArms, resultsQueryKeys } from "@/lib/exam/resultsApi";
+import { broadsheetQueryKeys, getBroadsheetArms } from "@/lib/exam/broadsheet/broadsheetApi";
 import type { ResultsArms } from "@/lib/exam/results/resultsTypes";
 import { failureMessage, MockActingAsPicker, Notice, useMockActingAs } from "@/components/exam/examEntryShared";
 import { ArmCardsView, ClassArmSelects, YearTermSelects } from "@/components/exam/results/ArmCardsView";
@@ -33,7 +33,8 @@ const VIEWS_BY_MODE: Record<ResultsArms["items"][number]["assessment_mode"], Bro
  *      class's assessment mode — General: Broadsheet + Cumulative
  *      Broadsheet; British: Progression.
  *
- * Arm cards reuse GET erp/results/arms (same scope as View Results). Every
+ * Arm cards: GET erp/results/arms on Broad Sheet's own sender and cache key
+ * (broadsheetApi.getBroadsheetArms — mock; View Results' cards are live). Every
  * number comes from the engine via the backend (broadsheetApi.ts).
  */
 export function BroadSheetScreen() {
@@ -64,8 +65,8 @@ export function BroadSheetScreen() {
   };
 
   const armsQuery = useQuery({
-    queryKey: [...resultsQueryKeys.arms(params.year, params.term), actingAs],
-    queryFn: () => getResultArms(params.year, params.term).then(throwIfTransient),
+    queryKey: [...broadsheetQueryKeys.arms(params.year, params.term), actingAs],
+    queryFn: () => getBroadsheetArms(params.year, params.term).then(throwIfTransient),
   });
   const arms = armsQuery.data?.ok ? armsQuery.data.data : null;
 

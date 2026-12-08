@@ -11,7 +11,7 @@ import { SetupPagination } from "@/components/setup/SetupPagination";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
 import type { ExportConfig } from "@/lib/export/exportTypes";
-import { getClassResults, RESULTS_MAX_LIMIT, resultsQueryKeys } from "@/lib/exam/resultsApi";
+import { getClassResults, RESULTS_MAX_LIMIT, resultsQueryKeys, viewResultsLive } from "@/lib/exam/resultsApi";
 import type { ClassResultRow, ClassResults, ResultsArms, ResultsViewer, TraitsStatus } from "@/lib/exam/results/resultsTypes";
 import { failureMessage, InfoItem, Notice } from "@/components/exam/examEntryShared";
 import { PositionValue, ResultStatusBadge, useResultNumber } from "@/components/exam/results/resultsDisplay";
@@ -49,7 +49,12 @@ export function ClassResultList({
   const n = useResultNumber();
 
   const current = arms.items.find((item) => item.class_arm_id === params.arm) ?? null;
+  /** The term slot / mock term (URL + back link). */
   const termId = arms.term_id;
+  /** Live: the arm's own class term (slots repeat across years, class terms don't); mock: the shared term. */
+  const resultTermId = current?.term_id ?? termId;
+  /** Live View Results has no backend for traits, View Report or the class PDF — those stay hidden. */
+  const live = viewResultsLive();
 
   const [page, setPage] = useState(1);
   const [traitsFor, setTraitsFor] = useState<{ id: string; name: string } | null>(null);
@@ -71,8 +76,11 @@ export function ClassResultList({
   });
 
   const query = useQuery({
-    queryKey: [...resultsQueryKeys.classResults(params.arm, termId, "all", page), "list", actingAs],
-    queryFn: () => getClassResults(params.arm, termId, "all", page, RESULTS_MAX_LIMIT).then(throwIfTransient),
+    queryKey: [...resultsQueryKeys.classResults(params.arm, resultTermId, "all", page), "list", actingAs],
+    queryFn: () =>
+      current
+        ? getClassResults(current, arms.academic_year_id, termId, "all", page, RESULTS_MAX_LIMIT).then(throwIfTransient)
+        : Promise.reject(new Error("arm not in scope")),
     enabled: !!current && !!termId,
   });
   const data = query.data?.ok ? query.data.data : null;
@@ -114,6 +122,7 @@ export function ClassResultList({
         <StudentTable
           data={data}
           firstSerial={(data.page - 1) * data.limit + 1}
+          showReport={!live}
           onEnterTraits={(row) => {
             setTraitsFor({ id: row.student_id, name: row.student_name });
             setTraitsOpen(true);
@@ -191,7 +200,7 @@ export function ClassResultList({
       {data ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap justify-end gap-2">
-            {data.viewer.report_scope === "full" ? (
+            {!live && data.viewer.report_scope === "full" ? (
               <Button
                 type="button"
                 variant="secondary"
@@ -210,8 +219,12 @@ export function ClassResultList({
 
       <div className="flex min-w-0 flex-col gap-3">{body}</div>
 
-      <StudentTraitsPanel student={traitsFor} termId={termId} isOpen={traitsOpen} onClose={() => setTraitsOpen(false)} />
-      <StudentReportViewer student={reportFor} termId={termId} isOpen={reportOpen} onClose={() => setReportOpen(false)} />
+      {live ? null : (
+        <>
+          <StudentTraitsPanel student={traitsFor} termId={termId} isOpen={traitsOpen} onClose={() => setTraitsOpen(false)} />
+          <StudentReportViewer student={reportFor} termId={termId} isOpen={reportOpen} onClose={() => setReportOpen(false)} />
+        </>
+      )}
     </div>
   );
 }
@@ -242,23 +255,30 @@ function ClassPdfNotice({ state }: { state: { job: ClassPdfJob | null; error: st
 /** "Full report" / "Your subjects only: Mathematics" — the report scope the role gives. */
 function ViewerLabel({ viewer, data }: { viewer: ResultsViewer; data: ClassResults }) {
   const t = useTranslations("exam.viewResults");
-  const role = t(`roles.${viewer.role}`);
-  if (viewer.report_scope === "full") return <span title={t("scope.fullHelp")}>{t("scope.full", { role })}</span>;
+  // Live: GET erp/results doesn't say the caller's role — the scope alone.
+  const role = viewer.role ? t(`roles.${viewer.role}`) : null;
+  if (viewer.report_scope === "full") {
+    return <span title={t("scope.fullHelp")}>{role ? t("scope.full", { role }) : t("scope.fullNoRole")}</span>;
+  }
   const names = (viewer.visible_subject_ids ?? [])
     .map((id) => data.subjects.find((subject) => subject.subject_id === id)?.subject_name)
     .filter(Boolean)
     .join(", ");
-  return <span title={t("scope.ownHelp")}>{t("scope.own", { role, subjects: names || "—" })}</span>;
+  const subjects = names || "—";
+  return <span title={t("scope.ownHelp")}>{role ? t("scope.own", { role, subjects }) : t("scope.ownNoRole", { subjects })}</span>;
 }
 
 function StudentTable({
   data,
   firstSerial,
+  showReport,
   onEnterTraits,
   onViewReport,
 }: {
   data: ClassResults;
   firstSerial: number;
+  /** false on live View Results (no report endpoint): the actions column goes. */
+  showReport: boolean;
   onEnterTraits: (row: ClassResultRow) => void;
   onViewReport: (row: ClassResultRow) => void;
 }) {
@@ -287,7 +307,7 @@ function StudentTable({
             )}
             <th className={TH}>{k("columns.status")}</th>
             {showTraits ? <th className={TH}>{k("columns.traits")}</th> : null}
-            <th className={`${TH} text-right`}>{k("columns.actions")}</th>
+            {showReport ? <th className={`${TH} text-right`}>{k("columns.actions")}</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -343,16 +363,18 @@ function StudentTable({
                   </div>
                 </td>
               ) : null}
-              <td className={`${TD} text-right`}>
-                <button
-                  type="button"
-                  onClick={() => onViewReport(row)}
-                  aria-label={k("list.viewReportFor", { name: row.student_name })}
-                  className="whitespace-nowrap rounded-md border border-border px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-brand-tint focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  {k("list.viewReport")}
-                </button>
-              </td>
+              {showReport ? (
+                <td className={`${TD} text-right`}>
+                  <button
+                    type="button"
+                    onClick={() => onViewReport(row)}
+                    aria-label={k("list.viewReportFor", { name: row.student_name })}
+                    className="whitespace-nowrap rounded-md border border-border px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-brand-tint focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    {k("list.viewReport")}
+                  </button>
+                </td>
+              ) : null}
             </tr>
           ))}
         </tbody>

@@ -1,7 +1,7 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
 import { examSender } from "@/lib/exam/examApi";
-import { viewerFromWire } from "@/lib/exam/resultsApi";
-import { RESULT_STATUSES, type ResultStatus, type ResultsViewer } from "@/lib/exam/results/resultsTypes";
+import { resultArmsFromWire, viewerFromWire } from "@/lib/exam/resultsApi";
+import { RESULT_STATUSES, type ResultStatus, type ResultsArms, type ResultsViewer } from "@/lib/exam/results/resultsTypes";
 
 const examSend = examSender("broadsheet");
 
@@ -147,6 +147,8 @@ const examSend = examSender("broadsheet");
 
 export const broadsheetQueryKeys = {
   all: ["exam", "broadsheet"] as const,
+  /** Broad Sheet's own arm cards — never View Results' key, whose cards are live (EXAM_LIVE.viewResults). */
+  arms: (yearId: string, termId: string) => ["exam", "broadsheet", "arms", yearId, termId] as const,
   general: (armId: string, termId: string) => ["exam", "broadsheet", "general", armId, termId] as const,
   cumulative: (armId: string, termId: string) => ["exam", "broadsheet", "cumulative", armId, termId] as const,
   progression: (armId: string, termId: string) => ["exam", "broadsheet", "progression", armId, termId] as const,
@@ -572,6 +574,20 @@ function progressionFromWire(value: unknown): ProgressionBroadsheet | null {
 // ---------------------------------------------------------------------------
 // Calls
 // ---------------------------------------------------------------------------
+
+/**
+ * Broad Sheet's arm cards: GET erp/results/arms on the BROADSHEET sender
+ * (EXAM_LIVE.broadsheet — mock), in the mock's shape. Deliberately not
+ * resultsApi.getResultArms: that one is on EXAM_LIVE.viewResults and,
+ * live, returns term-slot cards with no counts and class-term ids the
+ * mock broadsheet can't read.
+ */
+export function getBroadsheetArms(yearId: string, termId: string): Promise<CrudResult<ResultsArms>> {
+  const query = new URLSearchParams();
+  if (yearId) query.set("academic_year_id", yearId);
+  if (termId) query.set("term_id", termId);
+  return examSend("GET", `erp/results/arms?${query}`, undefined, resultArmsFromWire);
+}
 
 export function getBroadsheet(armId: string, termId: string): Promise<CrudResult<Broadsheet>> {
   const query = new URLSearchParams({ class_arm_id: armId, term_id: termId });
