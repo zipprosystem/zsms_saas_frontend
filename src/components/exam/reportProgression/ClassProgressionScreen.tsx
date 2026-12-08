@@ -13,10 +13,16 @@ import { useToast } from "@/components/ui/Toast";
 import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
 import { MoreVerticalIcon } from "@/components/icons/students/MoreVerticalIcon";
 import { failureMessage, MockActingAsPicker, Notice, useMockActingAs } from "@/components/exam/examEntryShared";
+import { examUsesMock, type ExamDomain } from "@/lib/exam/examApi";
 import { StudentReportViewer } from "@/components/exam/results/StudentReportViewer";
 import { REPORT_PROGRESSION_HREF, reportProgressionClassHref } from "@/components/exam/examTabsConfig";
 import {
+  filterByPublishStatus,
+  getArmProgression,
   getClassProgression,
+  invalidateReportProgression,
+  liveProgressionQueryKeys,
+  rpProgressLive,
   isProgressionPoint,
   isPublishStatusFilter,
   PUBLISH_STATUS_FILTERS,
@@ -46,6 +52,13 @@ type PendingPublish = { rows: ProgressionStudent[]; incomplete: ProgressionStude
  * act on the ticked students, or on the whole list when none is ticked;
  * publishing is never blocked by completeness — under 100 % the user sees
  * what's unpopulated first and confirms. URL: ?term&point&status&q.
+ *
+ * LIVE (EXAM_LIVE.rpProgress): ONE ARM per view (?year&arm&term&point —
+ * term = the arm's class term), never a class-wide merge; read-only rows
+ * from GET erp/report-progression/:arm/students, published / unpublished
+ * filtered here. An action shows only when its own flag talks to the same
+ * backend as the rows (rpPublish, rpStudentEntry, rpViewer, rpSend) — a
+ * live row is never handed to a mock action.
  */
 export function ClassProgressionScreen({ classId }: { classId: string }) {
   const t = useTranslations();
@@ -69,6 +82,16 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   const statusParam = searchParams.get("status");
   const status: PublishStatusFilter = isPublishStatusFilter(statusParam) ? statusParam : "all";
   const search = searchParams.get("q") ?? "";
+  const live = rpProgressLive();
+  const year = searchParams.get("year") ?? "";
+  const armParam = searchParams.get("arm") ?? "";
+
+  // An action appears only when its flag is on the same backend as the rows (all mock -> all shown, as before).
+  const wired = (domain: ExamDomain) => examUsesMock(domain) === examUsesMock("rpProgress");
+  const publishWired = wired("rpPublish");
+  const entryWired = wired("rpStudentEntry");
+  const viewerWired = wired("rpViewer");
+  const sendWired = wired("rpSend");
 
   const navigate = (patch: Record<string, string>, basePath = pathname) => {
     const next = new URLSearchParams(searchParams.toString());
@@ -84,23 +107,26 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   const [report, setReport] = useState<{ student: { id: string; name: string } | null; open: boolean }>({ student: null, open: false });
   const [pendingPublish, setPendingPublish] = useState<PendingPublish | null>(null);
 
-  useEffect(() => setSelected(new Set()), [classId, term, point, status, actingAs]);
+  useEffect(() => setSelected(new Set()), [classId, armParam, term, point, status, actingAs]);
 
   const query = useQuery({
-    queryKey: [...reportProgressionQueryKeys.classView(classId, term, point, status), actingAs],
-    queryFn: () => getClassProgression(classId, term, point, status).then(throwIfTransient),
-    enabled: canView,
+    queryKey: live ? liveProgressionQueryKeys.arm(year, armParam, term, point) : [...reportProgressionQueryKeys.classView(classId, term, point, status), actingAs],
+    queryFn: () => (live ? getArmProgression(year, armParam, term, point) : getClassProgression(classId, term, point, status)).then(throwIfTransient),
+    enabled: canView && (!live || !!armParam),
   });
   const data = query.data?.ok ? query.data.data : null;
   const termId = data?.term_id ?? term;
+  // Live has no status filter on the API: applied here. The mock filters server-side.
+  const items = useMemo(() => (live && data ? filterByPublishStatus(data.items, status) : (data?.items ?? [])), [live, data, status]);
+  const title = data?.arm ? t("exam.viewResults.armName", { class: data.arm.class_name, arm: data.arm.arm_name }) : (data?.class_name ?? "…");
 
   const needle = search.trim().toLowerCase();
   const rows = useMemo(
     () =>
-      (data?.items ?? [])
+      items
         .map((row, index) => ({ row, serial: index + 1 }))
         .filter(({ row }) => !needle || [row.student_name, row.admission_no, row.arm_name].some((text) => text.toLowerCase().includes(needle))),
-    [data, needle],
+    [items, needle],
   );
 
   const mutation = useMutation({
@@ -114,12 +140,14 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
       showToast(k(`toast.${action}`, { count: ids.length }));
       setSelected(new Set());
       setPendingPublish(null);
-      void queryClient.invalidateQueries({ queryKey: reportProgressionQueryKeys.all });
+      invalidateReportProgression(queryClient);
     },
     onError: () => showToast(k("toast.failed"), "error"),
   });
 
-  const backHref = `${REPORT_PROGRESSION_HREF}?${new URLSearchParams({ term: termId, point })}`;
+  const backHref = live
+    ? `${REPORT_PROGRESSION_HREF}?${new URLSearchParams({ year: data?.academic_year_id ?? year, term: data?.slot ?? "", point, class: data?.class_id ?? classId })}`
+    : `${REPORT_PROGRESSION_HREF}?${new URLSearchParams({ term: termId, point })}`;
   const back = (
     <Link href={backHref} className="inline-flex w-fit items-center gap-1 text-sm font-medium text-accent hover:underline">
       <span aria-hidden>←</span> {k("class.back")}
@@ -127,6 +155,14 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   );
 
   if (!canView) return <Notice tone="warning">{k("noAccess")}</Notice>;
+  if (live && !armParam) {
+    return (
+      <div className="flex min-w-0 flex-col gap-5">
+        {back}
+        <Notice>{k("live.chooseArm")}</Notice>
+      </div>
+    );
+  }
 
   const run = (action: ProgressionAction, targets: ProgressionStudent[]) => {
     if (targets.length > 0) mutation.mutate({ action, ids: targets.map((row) => row.student_id) });
@@ -150,7 +186,10 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   const visibleRows = rows.map(({ row }) => row);
   const ticked = visibleRows.filter((row) => selected.has(row.student_id));
   // Report management only ever targets rows the caller manages (subject-scoped rows are view-only).
-  const targets = (ticked.length > 0 ? ticked : (data?.items ?? [])).filter((row) => row.can_manage);
+  const targets = (ticked.length > 0 ? ticked : items).filter((row) => row.can_manage);
+  const selectable = publishWired;
+  const hasRowActions = entryWired || viewerWired || publishWired;
+  const showArmColumn = !live;
   const publishTargets = targets.filter((row) => !row.published);
   const stampTargets = targets.filter((row) => !row.stamped);
   const allTicked = visibleRows.length > 0 && ticked.length === visibleRows.length;
@@ -168,7 +207,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         {failureMessage(query.data, t) ?? t("setup.dataTable.errors.loadFailed")}
       </Notice>
     );
-  } else if (data.items.length === 0) {
+  } else if (items.length === 0) {
     body = <Notice>{status === "all" ? k("class.empty.noStudents") : k("class.empty.noStatus")}</Notice>;
   } else if (rows.length === 0) {
     body = <Notice>{k("class.empty.noMatch")}</Notice>;
@@ -176,61 +215,65 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     body = (
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-max border-collapse text-sm">
-          <caption className="sr-only">{k("class.caption", { class: data.class_name })}</caption>
+          <caption className="sr-only">{k("class.caption", { class: title })}</caption>
           <thead className="bg-brand-tint">
             <tr>
-              <th className={`${TH} w-10`}>
-                <input
-                  type="checkbox"
-                  checked={allTicked}
-                  onChange={(event) => setSelected(event.target.checked ? new Set(visibleRows.map((row) => row.student_id)) : new Set())}
-                  aria-label={k("class.selectAll")}
-                  className="h-4 w-4 accent-accent"
-                />
-              </th>
+              {selectable ? (
+                <th className={`${TH} w-10`}>
+                  <input
+                    type="checkbox"
+                    checked={allTicked}
+                    onChange={(event) => setSelected(event.target.checked ? new Set(visibleRows.map((row) => row.student_id)) : new Set())}
+                    aria-label={k("class.selectAll")}
+                    className="h-4 w-4 accent-accent"
+                  />
+                </th>
+              ) : null}
               <th className={TH}>{k("columns.sn")}</th>
               <th className={TH}>{k("columns.students", { count: rows.length })}</th>
-              <th className={TH}>{k("columns.arm")}</th>
+              {showArmColumn ? <th className={TH}>{k("columns.arm")}</th> : null}
               <th className={`${TH} min-w-[220px]`}>{k("columns.progression")}</th>
               <th className={TH}>{k("columns.latestActivity")}</th>
               <th className={TH}>{k("columns.timeStamp")}</th>
-              <th className={`${TH} text-right`}>{k("columns.actions")}</th>
+              {hasRowActions ? <th className={`${TH} text-right`}>{k("columns.actions")}</th> : null}
             </tr>
           </thead>
           <tbody>
             {rows.map(({ row, serial }) => {
-              const items: ActionsMenuItem[] = [
-                { key: "details", label: k("menu.viewDetails"), onClick: () => router.push(studentHref(row)) },
-                { key: "report", label: k("menu.viewReport"), onClick: () => openReport(row) },
-                ...(canPublish && row.can_manage
+              const menuItems: ActionsMenuItem[] = [
+                ...(entryWired ? [{ key: "details", label: k("menu.viewDetails"), onClick: () => router.push(studentHref(row)) }] : []),
+                ...(viewerWired ? [{ key: "report", label: k("menu.viewReport"), onClick: () => openReport(row) }] : []),
+                ...(publishWired && canPublish && row.can_manage
                   ? [
                       row.published
                         ? { key: "unpublish", label: k("menu.unpublish"), onClick: () => run("unpublish", [row]) }
                         : { key: "publish", label: k("menu.publish"), onClick: () => requestPublish([row], false) },
                     ]
                   : []),
-                ...(canStamp && row.can_manage
+                ...(publishWired && canStamp && row.can_manage
                   ? [{ key: "stamp", label: row.stamped ? k("menu.stamped") : k("menu.stamp"), disabled: !!row.stamped, onClick: () => run("stamp", [row]) }]
                   : []),
               ];
               return (
                 <tr key={row.student_id} className="border-t border-border">
-                  <td className={TD}>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(row.student_id)}
-                      onChange={(event) =>
-                        setSelected((current) => {
-                          const next = new Set(current);
-                          if (event.target.checked) next.add(row.student_id);
-                          else next.delete(row.student_id);
-                          return next;
-                        })
-                      }
-                      aria-label={k("class.selectRow", { name: row.student_name })}
-                      className="h-4 w-4 accent-accent"
-                    />
-                  </td>
+                  {selectable ? (
+                    <td className={TD}>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(row.student_id)}
+                        onChange={(event) =>
+                          setSelected((current) => {
+                            const next = new Set(current);
+                            if (event.target.checked) next.add(row.student_id);
+                            else next.delete(row.student_id);
+                            return next;
+                          })
+                        }
+                        aria-label={k("class.selectRow", { name: row.student_name })}
+                        className="h-4 w-4 accent-accent"
+                      />
+                    </td>
+                  ) : null}
                   <td className={`${TD} text-text-secondary`}>{serial}</td>
                   <td className={TD}>
                     <span className="flex items-center gap-2.5">
@@ -241,7 +284,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
                       </span>
                     </span>
                   </td>
-                  <td className={`${TD} text-text-secondary`}>{row.arm_name}</td>
+                  {showArmColumn ? <td className={`${TD} text-text-secondary`}>{row.arm_name}</td> : null}
                   <td className={TD}>
                     <ProgressionBar percent={row.progression_percent} label={k("class.progressionOf", { name: row.student_name })} />
                   </td>
@@ -249,26 +292,28 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
                     <ActivityCell activity={row.latest_activity} />
                   </td>
                   <td className={TD}>
-                    <TimeStampCell row={row} onViewPdf={() => viewPdf(row)} />
+                    <TimeStampCell row={row} onViewPdf={publishWired ? () => viewPdf(row) : null} />
                   </td>
-                  <td className={`${TD} text-right`}>
-                    <ActionsMenu
-                      menuLabel={k("class.rowActions", { name: row.student_name })}
-                      items={items}
-                      trigger={({ isOpen, toggle }) => (
-                        <button
-                          type="button"
-                          onClick={toggle}
-                          aria-haspopup="menu"
-                          aria-expanded={isOpen}
-                          aria-label={k("class.rowActions", { name: row.student_name })}
-                          className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-background hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
-                        >
-                          <MoreVerticalIcon className="h-4 w-4" />
-                        </button>
-                      )}
-                    />
-                  </td>
+                  {hasRowActions ? (
+                    <td className={`${TD} text-right`}>
+                      <ActionsMenu
+                        menuLabel={k("class.rowActions", { name: row.student_name })}
+                        items={menuItems}
+                        trigger={({ isOpen, toggle }) => (
+                          <button
+                            type="button"
+                            onClick={toggle}
+                            aria-haspopup="menu"
+                            aria-expanded={isOpen}
+                            aria-label={k("class.rowActions", { name: row.student_name })}
+                            className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-background hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-accent"
+                          >
+                            <MoreVerticalIcon className="h-4 w-4" />
+                          </button>
+                        )}
+                      />
+                    </td>
+                  ) : null}
                 </tr>
               );
             })}
@@ -285,17 +330,19 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     <div className="flex min-w-0 flex-col gap-5">
       {back}
       <div className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold text-text-primary sm:text-2xl">{k("class.title", { class: data?.class_name ?? "…" })}</h2>
+        <h2 className="text-xl font-semibold text-text-primary sm:text-2xl">{k("class.title", { class: title })}</h2>
         {data ? <p className="text-sm text-text-secondary">{k("class.subtitle", { term: data.term_name, point: k(`points.${point}`) })}</p> : null}
       </div>
 
-      <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={setActingAs} />
+      <MockActingAsPicker domain="rpProgress" value={actingAs} onChange={setActingAs} />
 
       {data?.subject_scoped ? <Notice>{data.can_manage ? k("class.mixedScope") : k("class.subjectScope")}</Notice> : null}
 
-      {data?.can_manage && (canPublish || canStamp || canSend) ? (
+      {live && !publishWired ? <Notice>{k("live.readOnly")}</Notice> : null}
+
+      {data?.can_manage && (((canPublish || canStamp) && publishWired) || (canSend && sendWired)) ? (
         <div className="flex flex-col gap-2 border-b border-border pb-4 sm:flex-row sm:flex-wrap sm:justify-end">
-          {canPublish ? (
+          {canPublish && publishWired ? (
             <button
               type="button"
               disabled={mutation.isPending || publishTargets.length === 0}
@@ -305,7 +352,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
               {ticked.length > 0 ? k("actions.publishSelected", { count: publishTargets.length }) : k("actions.publishAll")}
             </button>
           ) : null}
-          {canStamp ? (
+          {canStamp && publishWired ? (
             <button
               type="button"
               disabled={mutation.isPending || stampTargets.length === 0}
@@ -315,7 +362,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
               {ticked.length > 0 ? k("actions.stampSelected", { count: stampTargets.length }) : k("actions.stamp")}
             </button>
           ) : null}
-          {canSend ? (
+          {canSend && sendWired ? (
             <Link
               href={sendHref}
               className="flex h-10 items-center justify-center rounded-md border border-border bg-surface px-4 text-sm text-text-primary transition-colors hover:bg-background"
@@ -329,19 +376,39 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4">
         <SearchBox id="class-progression-search" value={search} onChange={(value) => navigate({ q: value })} placeholder={k("filters.searchStudent")} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <SelectField
-            id="class-progression-class"
-            label={t("exam.marks.filters.class")}
-            value={classId}
-            disabled={!data}
-            onChange={(event) => navigate({ q: "" }, reportProgressionClassHref(event.target.value))}
-          >
-            {(data?.classes ?? [{ id: classId, name: "…" }]).map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </SelectField>
+          {live ? (
+            <SelectField
+              id="class-progression-arm"
+              label={k("live.armFilter")}
+              value={armParam}
+              disabled={!data}
+              onChange={(event) => {
+                const next = data?.arms?.find((item) => item.class_arm_id === event.target.value);
+                // Same term slot: the arm view maps this class term to the new arm's own class term.
+                if (next) navigate({ q: "", arm: next.class_arm_id }, reportProgressionClassHref(next.class_id));
+              }}
+            >
+              {(data?.arms ?? [{ class_arm_id: armParam, class_name: "…", arm_name: "" }]).map((item) => (
+                <option key={item.class_arm_id} value={item.class_arm_id}>
+                  {t("exam.viewResults.armName", { class: item.class_name, arm: item.arm_name })}
+                </option>
+              ))}
+            </SelectField>
+          ) : (
+            <SelectField
+              id="class-progression-class"
+              label={t("exam.marks.filters.class")}
+              value={classId}
+              disabled={!data}
+              onChange={(event) => navigate({ q: "" }, reportProgressionClassHref(event.target.value))}
+            >
+              {(data?.classes ?? [{ id: classId, name: "…" }]).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </SelectField>
+          )}
           <SelectField id="class-progression-term" label={t("exam.marks.filters.term")} value={termId} disabled={!data} onChange={(event) => navigate({ term: event.target.value })}>
             {(data?.terms ?? []).map((item) => (
               <option key={item.id} value={item.id}>
@@ -395,6 +462,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         termId={termId}
         isOpen={report.open}
         defaultVariant={variantOfPoint(point)}
+        domain="rpViewer"
         onClose={() => setReport((current) => ({ ...current, open: false }))}
       />
     </div>
@@ -426,7 +494,8 @@ function ActivityCell({ activity }: { activity: ProgressionActivity | null }) {
   return (
     <span className="flex flex-col whitespace-nowrap">
       <span className="text-text-primary">
-        {format.dateTime(new Date(activity.at), { dateStyle: "medium" })} · {t(`kinds.${activity.kind}`)}
+        {format.dateTime(new Date(activity.at), { dateStyle: "medium" })}
+        {activity.kind ? ` · ${t(`kinds.${activity.kind}`)}` : null}
       </span>
       {by ? <span className="text-xs text-text-muted">{by}</span> : null}
     </span>
@@ -434,7 +503,8 @@ function ActivityCell({ activity }: { activity: ProgressionActivity | null }) {
 }
 
 /** Published / Unpublished · Stamped · View PDF (published only), in that order. */
-function TimeStampCell({ row, onViewPdf }: { row: ProgressionStudent; onViewPdf: () => void }) {
+/** onViewPdf null = View PDF not wired here (live rows while rpPublish is off). */
+function TimeStampCell({ row, onViewPdf }: { row: ProgressionStudent; onViewPdf: (() => void) | null }) {
   const t = useTranslations("exam.reportProgression");
   const format = useFormatter();
   return (
@@ -447,7 +517,7 @@ function TimeStampCell({ row, onViewPdf }: { row: ProgressionStudent; onViewPdf:
       <span className="flex items-center gap-1">
         {row.published ? <Pill tone="success">{t("status.published")}</Pill> : <Pill tone="muted">{t("status.unpublished")}</Pill>}
         {row.stamped ? <Pill tone="accent">{t("badge.stamped")}</Pill> : null}
-        {row.published ? (
+        {row.published && onViewPdf ? (
           <button
             type="button"
             onClick={onViewPdf}

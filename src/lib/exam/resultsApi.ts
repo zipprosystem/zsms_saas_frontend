@@ -1,5 +1,6 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
 import { examSender, examUsesMock, getEntryOptions } from "@/lib/exam/examApi";
+import { liveArmsForSlot } from "@/lib/exam/liveArmScope";
 import {
   RESULT_STATUSES,
   RESULTS_VIEWER_ROLES,
@@ -474,36 +475,20 @@ export function getResultArms(yearId: string, termId: string): Promise<CrudResul
 async function liveResultArms(yearId: string, slotId: string): Promise<CrudResult<ResultsArms>> {
   const options = await getEntryOptions(yearId || null, "viewResults");
   if (!options.ok) return options;
-  const { academic_year_id, years, terms, classes, full_scope } = options.data;
-  const slotOf = (term: { name: string; term_type?: string }) => term.term_type || term.name;
-
-  // Terms arrive First -> Second -> Third; a slot is named after its first class term.
-  const slots: Array<{ id: string; name: string }> = [];
-  for (const term of terms) {
-    const id = slotOf(term);
-    if (id && !slots.some((slot) => slot.id === id)) slots.push({ id, name: term.name });
-  }
-  const slot = slots.some((item) => item.id === slotId) ? slotId : (slots[0]?.id ?? "");
-
-  const items: ArmResultSummary[] = [];
-  for (const cls of classes) {
-    const term = terms.find((item) => item.class_id === cls.id && slotOf(item) === slot);
-    if (!term) continue;
-    for (const arm of cls.arms) {
-      items.push({
-        class_id: cls.id,
-        class_name: cls.name,
-        class_arm_id: arm.id,
-        arm_name: arm.name,
-        assessment_mode: cls.assessment_mode ?? "component_based",
-        student_count: null,
-        subject_count: null,
-        class_average: null,
-        term_id: term.id,
-        term_name: term.name,
-      });
-    }
-  }
+  const { academic_year_id, years, full_scope } = options.data;
+  const { slots, slot, arms } = liveArmsForSlot(options.data, slotId);
+  const items: ArmResultSummary[] = arms.map((arm) => ({
+    class_id: arm.class_id,
+    class_name: arm.class_name,
+    class_arm_id: arm.class_arm_id,
+    arm_name: arm.arm_name,
+    assessment_mode: arm.assessment_mode,
+    student_count: null,
+    subject_count: null,
+    class_average: null,
+    term_id: arm.term_id,
+    term_name: arm.term_name,
+  }));
   return { ok: true, data: { academic_year_id, years, terms: slots, term_id: slot, items, full_scope } };
 }
 

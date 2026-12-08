@@ -18,9 +18,9 @@ import { resultsQueryKeys } from "@/lib/exam/resultsApi";
 import { reportQueryKeys } from "@/lib/exam/report/reportPayload";
 import {
   getClassProgression,
+  invalidateReportProgression,
   isProgressionPoint,
   isPublishStatusFilter,
-  reportProgressionQueryKeys,
   type ProgressionPoint,
   type PublishStatusFilter,
   variantOfPoint,
@@ -32,6 +32,7 @@ import {
   REMARK_KEYS,
   saveReportFields,
   studentEntryQueryKey,
+  studentEntryQueryKeys,
   type Attendance,
   type CommentGradeRole,
   type CommentGrades,
@@ -114,8 +115,8 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
 
   // The scoped class list (same query as the class view) — the "search student" jump.
   const classQuery = useQuery({
-    queryKey: [...reportProgressionQueryKeys.classView(classId, termId, point, status), actingAs],
-    queryFn: () => getClassProgression(classId, termId, point, status).then(throwIfTransient),
+    queryKey: [...studentEntryQueryKeys.classList(classId, termId, point, status), actingAs],
+    queryFn: () => getClassProgression(classId, termId, point, status, "rpStudentEntry").then(throwIfTransient),
     enabled: canView && !!entry,
   });
 
@@ -217,7 +218,7 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
     // The subject-wise sheets, results, reports and the progression bars all read what was just saved.
     void queryClient.invalidateQueries({ queryKey: ["exam", "marks"] });
     void queryClient.invalidateQueries({ queryKey: resultsQueryKeys.all });
-    void queryClient.invalidateQueries({ queryKey: reportProgressionQueryKeys.all });
+    invalidateReportProgression(queryClient);
     void queryClient.invalidateQueries({ queryKey: reportQueryKeys.all });
     return true;
   };
@@ -261,7 +262,7 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
     return (
       <div className="flex flex-col gap-5">
         {back}
-        <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={setActingAs} />
+        <MockActingAsPicker domain="rpStudentEntry" value={actingAs} onChange={setActingAs} />
         <Notice tone={isDevBypassUnavailable(entryQuery.data) ? "warning" : "error"}>
           {failureMessage(entryQuery.data, t) ?? t("setup.dataTable.errors.loadFailed")}
         </Notice>
@@ -292,7 +293,7 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
     <div className="flex min-w-0 flex-col gap-5">
       {header}
 
-      <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={(id) => guarded(() => setActingAs(id))} />
+      <MockActingAsPicker domain="rpStudentEntry" value={actingAs} onChange={(id) => guarded(() => setActingAs(id))} />
 
       {/* Toolbar (Figma): find a student · term · point (· exam) … Prev / Next */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
@@ -485,6 +486,7 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
         termId={entry.term_id}
         isOpen={reportOpen}
         defaultVariant={variantOfPoint(point)}
+        domain="rpViewer"
         onClose={() => setReportOpen(false)}
       />
       <ConfirmDialog

@@ -2,12 +2,13 @@ import type { CrudResult } from "@/lib/setup/crudTypes";
 import { examSender } from "@/lib/exam/examApi";
 import type { ProgressionActor, ProgressionPoint } from "@/lib/exam/reportProgression/reportProgressionApi";
 
-const examSend = examSender("reportProgression");
+/** Send Result to Parent — EXAM_LIVE.rpSend, HELD on the mock (no delivery route). */
+const examSend = examSender("rpSend");
 
 /**
  * REPORT PROGRESSION — Stage 4: Send Result to Parent (opened from a
  * class's "Send Result to Parent"). Same transport as the rest of Exam
- * (examApi's EXAM_LIVE.reportProgression flag; the dev-bypass guard applies).
+ * (examApi's EXAM_LIVE.rpSend flag — HELD; the dev-bypass guard applies).
  *
  * The list is the class's students for the term + point, cut to the
  * caller's standard effective_scope — the SAME rows as the class view —
@@ -129,8 +130,9 @@ export type SendOutcome = { student_id: string; email: EmailOutcome | null; what
 export type SendResult = { channels: Record<SendChannel, ChannelDispatch>; items: SendOutcome[] };
 
 export const sendToParentQueryKeys = {
-  // Under reportProgressionQueryKeys.all, so publish / unpublish refresh it too.
-  recipients: (classId: string, termId: string, point: ProgressionPoint) => ["exam", "report-progression", "send", classId, termId, point] as const,
+  // rpSend's own namespace; invalidateReportProgression() covers it, so publish / unpublish refresh it too.
+  all: ["exam", "rp-send"] as const,
+  recipients: (classId: string, termId: string, point: ProgressionPoint) => ["exam", "rp-send", classId, termId, point] as const,
 };
 
 export function isSendChannel(value: unknown): value is SendChannel {

@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
 import { throwIfTransient } from "@/lib/setup/crudTypes";
 import { resultsQueryKeys } from "@/lib/exam/resultsApi";
 import { reportQueryKeys } from "@/lib/exam/report/reportPayload";
-import { reportProgressionQueryKeys } from "@/lib/exam/reportProgression/reportProgressionApi";
+import { invalidateReportProgression } from "@/lib/exam/reportProgression/reportProgressionApi";
 import {
   getStudentTraitEntry,
   saveStudentTraitEntry,
@@ -91,7 +91,7 @@ export function StudentTraitsModal({
       }
       queryClient.setQueryData(studentTraitsQueryKey(studentId, termId, shownKind), result);
       // Completeness (student + class bars), the report payload and the Results traits status all read these ratings.
-      void queryClient.invalidateQueries({ queryKey: reportProgressionQueryKeys.all });
+      invalidateReportProgression(queryClient);
       void queryClient.invalidateQueries({ queryKey: reportQueryKeys.all });
       void queryClient.invalidateQueries({ queryKey: resultsQueryKeys.all });
       showToast(k(`saved.${shownKind}`));

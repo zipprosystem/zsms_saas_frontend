@@ -10,7 +10,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
 import { failureMessage, MockActingAsPicker, Notice, useMockActingAs } from "@/components/exam/examEntryShared";
 import { reportProgressionClassHref } from "@/components/exam/examTabsConfig";
-import { reportProgressionQueryKeys, type ProgressionPoint } from "@/lib/exam/reportProgression/reportProgressionApi";
+import { invalidateReportProgression, type ProgressionPoint } from "@/lib/exam/reportProgression/reportProgressionApi";
 import {
   blockedReason,
   channelCarries,
@@ -103,7 +103,7 @@ export function SendToParentScreen({ classId, term, point }: { classId: string; 
       showToast(lines.join(" "));
       setSelected(new Set());
       setConfirming(false);
-      void queryClient.invalidateQueries({ queryKey: reportProgressionQueryKeys.all });
+      invalidateReportProgression(queryClient);
     },
     onError: () => showToast(p("toast.failed"), "error"),
   });
@@ -277,7 +277,7 @@ export function SendToParentScreen({ classId, term, point }: { classId: string; 
         {data ? <p className="text-sm text-text-secondary">{k("subtitle", { class: data.class_name, term: data.term_name, point: p(`points.${point}`) })}</p> : null}
       </div>
 
-      <MockActingAsPicker domain="reportProgression" value={actingAs} onChange={setActingAs} />
+      <MockActingAsPicker domain="rpSend" value={actingAs} onChange={setActingAs} />
 
       {recordedChannels.length > 0 ? <Notice tone="warning">{k("recordedNotice", { channels: channelList(recordedChannels) })}</Notice> : null}
       {data && data.items.length > 0 && publishedCount === 0 ? <Notice>{k("nonePublished")}</Notice> : null}

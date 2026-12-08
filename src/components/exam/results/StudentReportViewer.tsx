@@ -10,7 +10,7 @@ import { Segmented } from "@/components/ui/Segmented";
 import { fetchPreviewHtml, templateHtmlQueryKey } from "@/components/setup/assessmentConfiguration/TemplatePreviewFrame";
 import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
-import { getReportPayload, REPORT_VARIANTS, reportQueryKeys, type ReportVariant } from "@/lib/exam/report/reportPayload";
+import { getReportPayload, REPORT_VARIANTS, reportQueryKeys, type ReportPayloadDomain, type ReportVariant } from "@/lib/exam/report/reportPayload";
 import { buildReportSrcDoc, declaredPages, HEIGHT_MESSAGE, PRINT_MESSAGE, reportFileName } from "@/lib/exam/report/reportSrcDoc";
 
 /** Template text the viewer translates (exam.viewResults.report.templateLabels.*), passed in as window.__ZSMS_LABELS__. */
@@ -88,6 +88,7 @@ export function StudentReportViewer({
   isOpen,
   onClose,
   defaultVariant = null,
+  domain = "results",
 }: {
   student: { id: string; name: string } | null;
   termId: string;
@@ -95,6 +96,8 @@ export function StudentReportViewer({
   onClose: () => void;
   /** Open on this report (e.g. Report Progression's CA / Exam point); null = the backend's default. */
   defaultVariant?: ReportVariant | null;
+  /** Report Progression opens it on its own flag (rpViewer); View Results on `results`. */
+  domain?: ReportPayloadDomain;
 }) {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.viewResults.report.${key}`, values);
@@ -114,8 +117,8 @@ export function StudentReportViewer({
   }, [isOpen, defaultVariant]);
 
   const payloadQuery = useQuery({
-    queryKey: reportQueryKeys.payload(student?.id ?? "", termId, variant),
-    queryFn: () => getReportPayload(student?.id ?? "", termId, variant).then(throwIfTransient),
+    queryKey: reportQueryKeys.payload(domain, student?.id ?? "", termId, variant),
+    queryFn: () => getReportPayload(student?.id ?? "", termId, variant, domain).then(throwIfTransient),
     enabled: isOpen && !!student && !!termId,
     // Switching variant keeps the current report up (and the controls in place) until the new one arrives.
     placeholderData: (previous) => previous,
