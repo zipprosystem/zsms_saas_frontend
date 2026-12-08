@@ -11,7 +11,7 @@ export type ExamKind = ComponentCategory;
 
 export type ExamYearOption = { id: string; name: string; is_current: boolean };
 /** class_id: the class this term belongs to (live class terms) — absent = a year term every class shares (mock). */
-export type ExamTermOption = { id: string; name: string; class_id?: string };
+export type ExamTermOption = { id: string; name: string; class_id?: string; term_type?: string };
 export type ExamArmOption = { id: string; name: string };
 /**
  * assessment_mode (FLAGGED, proposed): which entry screen the class uses —

@@ -1,5 +1,5 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSender } from "@/lib/exam/examApi";
+import { examSender, examUsesMock, getEntryOptions } from "@/lib/exam/examApi";
 import {
   RESULT_STATUSES,
   RESULTS_VIEWER_ROLES,
@@ -21,7 +21,55 @@ import {
   type SubjectResult,
 } from "@/lib/exam/results/resultsTypes";
 
+/** View Results (arm cards + class result list) — its own domain, EXAM_LIVE.viewResults. */
+const viewResultsSend = examSender("viewResults");
+/** Everything else here (the traits panel) stays on EXAM_LIVE.results — still mock. */
 const examSend = examSender("results");
+
+/** Whether View Results reads the deployed backend (its traits / report / class-PDF actions are then hidden). */
+export function viewResultsLive(): boolean {
+  return !examUsesMock("viewResults");
+}
+
+/**
+ * LIVE VIEW RESULTS — deployed backend (src/modules/exam-results, read via
+ * gh at 7e1ec0a, 2026-12-07). EXAM_LIVE.viewResults only; the PROPOSED
+ * contract below stays the mock's.
+ *
+ *   GET erp/results?class_arm_id=&term_id=&view=all|grades|gpa
+ *     (also exam_id / class_id / assessment_mode; NO paging — the whole arm)
+ *     term_id is the arm's CLASS TERM id (class_terms are per class). The
+ *     backend recalculates the arm from the stored marks on every read,
+ *     merging the term's ACTIVE component exams (a DRAFT one makes every
+ *     subject "incomplete"), graded on the class's General scale or the
+ *     default General scale — never the frontend engine.
+ *     -> { exam_id, class_id, term_id, class_arm_id, assessment_mode, view,
+ *          meta: { attainment_display, grade_key[] },
+ *          students: [{ student_id, name, seat_no, grand_total, average,
+ *            class_position, overall_grade, gpa, cumulative_average,
+ *            attendance, status, white_pearl_total_point,
+ *            subjects: [{ subject_id, name, unit, status, total, grade,
+ *              grade_weight, gpa, cag, mtg, value_added, remark, is_pass,
+ *              grade_book_score, subject_position, cumulative_average,
+ *              cumulative_grade, visible }] }] }
+ *     Errors: 404 EXAM_NOT_FOUND (no active exam in the term),
+ *     404 CLASS_TERM_NOT_FOUND, 403 FORBIDDEN (out of results scope).
+ *
+ *   There is NO erp/results/arms: the cards are built client-side from
+ *   GET erp/exams/entry-options (years, classes + arms, scope) and
+ *   GET erp/exams/class-cards?academic_year_id= (each class's class terms),
+ *   via examApi's getEntryOptions. The term picker is a term SLOT
+ *   (First / Second / Third); each card carries its own class term.
+ *   No per-arm counts (entry-options has none) — the cards show none.
+ *
+ *   Derived client-side (not on the wire): subject columns (union of the
+ *   students' subjects), subjects_counted (General: subjects with a total;
+ *   British: with a CAG), ranked_count, class_average (mean of the
+ *   averages), names (from the card), viewer (full unless a subject comes
+ *   back visible:false). admission_no isn't returned — seat_no stands in.
+ *   Dropped: grade_scale_name, cumulative_terms, traits_status,
+ *   can_enter_traits.
+ */
 
 /**
  * Exam Stage 2a — computed results (read side). Shares examApi's transport,
@@ -259,9 +307,90 @@ function studentResultFromWire(value: unknown): StudentResult | null {
 // Calls
 // ---------------------------------------------------------------------------
 
-export function getClassResults(armId: string, termId: string, view: ResultsView, page: number, limit = RESULTS_PAGE_SIZE): Promise<CrudResult<ClassResults>> {
-  const query = new URLSearchParams({ class_arm_id: armId, term_id: termId, view, page: String(page), limit: String(limit) });
-  return examSend("GET", `erp/results?${query}`, undefined, classResultsFromWire);
+/**
+ * One arm's computed results. `arm` is the card it was opened from: live,
+ * its class term is the one asked for (`termId` is then the slot) and its
+ * names fill the header the backend doesn't return.
+ */
+export function getClassResults(
+  arm: ArmResultSummary,
+  academicYearId: string,
+  termId: string,
+  view: ResultsView,
+  page: number,
+  limit = RESULTS_PAGE_SIZE,
+): Promise<CrudResult<ClassResults>> {
+  if (viewResultsLive()) {
+    const query = new URLSearchParams({ class_arm_id: arm.class_arm_id, term_id: arm.term_id ?? termId, view });
+    return viewResultsSend("GET", `erp/results?${query}`, undefined, (data) => liveClassResultsFromWire(data, arm, academicYearId));
+  }
+  const query = new URLSearchParams({ class_arm_id: arm.class_arm_id, term_id: termId, view, page: String(page), limit: String(limit) });
+  return viewResultsSend("GET", `erp/results?${query}`, undefined, classResultsFromWire);
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** GET erp/results (live) -> ClassResults, deriving what the wire doesn't carry (see LIVE VIEW RESULTS). */
+function liveClassResultsFromWire(value: unknown, arm: ArmResultSummary, academicYearId: string): ClassResults | null {
+  const r = rec(value);
+  if (!Array.isArray(r.students)) return null;
+  const mode = r.assessment_mode === "grade_based" ? ("grade_based" as const) : ("component_based" as const);
+  const columns = new Map<string, ResultSubjectColumn>();
+  const hidden = new Set<string>();
+
+  const items = r.students.map((item): ClassResultRow => {
+    const x = rec(item);
+    const subjects: Record<string, SubjectResult> = {};
+    for (const entry of arr(x.subjects)) {
+      const y = rec(entry);
+      const id = s(y.subject_id);
+      if (!id) continue;
+      if (!columns.has(id)) columns.set(id, { subject_id: id, subject_name: s(y.name), unit: num(y.unit) });
+      if (y.visible === false) hidden.add(id);
+      subjects[id] = { ...subjectFromWire({ ...y, va: y.value_added }), subject_id: id, cumulative_terms: null };
+    }
+    const results = Object.values(subjects);
+    const counted = results.filter((result) => (mode === "grade_based" ? result.cag !== null : result.total !== null)).length;
+    return {
+      student_id: s(x.student_id),
+      student_name: s(x.name),
+      admission_no: s(x.seat_no),
+      subjects,
+      aggregate: { ...aggregateFromWire(x), subjects_counted: counted },
+      traits_status: "none",
+    };
+  });
+
+  const averages = items.map((row) => row.aggregate.average).filter((average): average is number => average !== null);
+  const subjectColumns = Array.from(columns.values());
+  const fullScope = hidden.size === 0;
+  return {
+    assessment_mode: mode,
+    view: r.view === "grades" || r.view === "gpa" ? r.view : "all",
+    academic_year_id: academicYearId,
+    term_id: s(r.term_id) || (arm.term_id ?? ""),
+    term_name: arm.term_name ?? "",
+    class_arm_id: arm.class_arm_id,
+    class_name: arm.class_name,
+    arm_name: arm.arm_name,
+    grade_scale_name: null,
+    subjects: subjectColumns,
+    ranked_count: items.filter((row) => row.aggregate.class_position !== null).length,
+    class_average: mode === "grade_based" || averages.length === 0 ? null : round2(averages.reduce((sum, average) => sum + average, 0) / averages.length),
+    viewer: {
+      role: null,
+      report_scope: fullScope ? "full" : "own_subjects",
+      visible_subject_ids: fullScope ? null : subjectColumns.map((column) => column.subject_id).filter((id) => !hidden.has(id)),
+      can_enter_traits: false,
+    },
+    items,
+    total: items.length,
+    page: 1,
+    limit: Math.max(items.length, 1),
+    has_more: false,
+  };
 }
 
 export function getStudentResult(studentId: string, termId: string): Promise<CrudResult<StudentResult>> {
@@ -269,7 +398,8 @@ export function getStudentResult(studentId: string, termId: string): Promise<Cru
   return examSend("GET", `erp/results/${encodeURIComponent(studentId)}?${query}`, undefined, studentResultFromWire);
 }
 
-function armsFromWire(value: unknown): ResultsArms | null {
+/** The mock's arm-cards shape (also Broad Sheet's — broadsheetApi reads it on its own sender). */
+export function resultArmsFromWire(value: unknown): ResultsArms | null {
   const r = rec(value);
   if (!Array.isArray(r.items)) return null;
   return {
@@ -332,11 +462,49 @@ function traitsFromWire(value: unknown): StudentTraits | null {
 /** Largest page the backend serves — the student list loads a whole arm in one go (export needs every row). */
 export const RESULTS_MAX_LIMIT = 100;
 
+/** View Results' arm cards. Live: built from entry-options + class-cards (`termId` is a term slot). */
 export function getResultArms(yearId: string, termId: string): Promise<CrudResult<ResultsArms>> {
+  if (viewResultsLive()) return liveResultArms(yearId, termId);
   const query = new URLSearchParams();
   if (yearId) query.set("academic_year_id", yearId);
   if (termId) query.set("term_id", termId);
-  return examSend("GET", `erp/results/arms?${query}`, undefined, armsFromWire);
+  return viewResultsSend("GET", `erp/results/arms?${query}`, undefined, resultArmsFromWire);
+}
+
+async function liveResultArms(yearId: string, slotId: string): Promise<CrudResult<ResultsArms>> {
+  const options = await getEntryOptions(yearId || null, "viewResults");
+  if (!options.ok) return options;
+  const { academic_year_id, years, terms, classes, full_scope } = options.data;
+  const slotOf = (term: { name: string; term_type?: string }) => term.term_type || term.name;
+
+  // Terms arrive First -> Second -> Third; a slot is named after its first class term.
+  const slots: Array<{ id: string; name: string }> = [];
+  for (const term of terms) {
+    const id = slotOf(term);
+    if (id && !slots.some((slot) => slot.id === id)) slots.push({ id, name: term.name });
+  }
+  const slot = slots.some((item) => item.id === slotId) ? slotId : (slots[0]?.id ?? "");
+
+  const items: ArmResultSummary[] = [];
+  for (const cls of classes) {
+    const term = terms.find((item) => item.class_id === cls.id && slotOf(item) === slot);
+    if (!term) continue;
+    for (const arm of cls.arms) {
+      items.push({
+        class_id: cls.id,
+        class_name: cls.name,
+        class_arm_id: arm.id,
+        arm_name: arm.name,
+        assessment_mode: cls.assessment_mode ?? "component_based",
+        student_count: null,
+        subject_count: null,
+        class_average: null,
+        term_id: term.id,
+        term_name: term.name,
+      });
+    }
+  }
+  return { ok: true, data: { academic_year_id, years, terms: slots, term_id: slot, items, full_scope } };
 }
 
 export function getStudentTraits(studentId: string, termId: string): Promise<CrudResult<StudentTraits>> {

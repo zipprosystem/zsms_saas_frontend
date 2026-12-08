@@ -186,7 +186,14 @@ export const EXAM_LIVE = {
   reportProgression: false,
   /** Setup › Grades, Progress Grades, trait masters. */
   grades: false,
-  /** Results, View Report / report cards. */
+  /**
+   * View Results only: the arm cards and the class result list (resultsApi
+   * getResultArms / getClassResults), on GET erp/results. Split from
+   * `results` (2026-12-07) because View Report, the class PDF and the traits
+   * panel have no matching backend route yet — they stay on `results`.
+   */
+  viewResults: true,
+  /** View Report / report cards, the class PDF, the View Results traits panel. */
   results: false,
   broadsheet: false,
   examSettings: false,
@@ -225,7 +232,7 @@ function toResult<T>(status: number, body: unknown): CrudResult<T> {
   if (status === 403 || code === "FORBIDDEN" || code === "OUT_OF_SCOPE" || code === "ENTRY_CLOSED") {
     return { ok: false, kind: "forbidden", message: text };
   }
-  if (status === 404 || status === 409) return { ok: false, kind: "conflict", message: text };
+  if (status === 404 || status === 409) return { ok: false, kind: "conflict", message: text, code: code ?? undefined };
   // 422 stays a "server" result carrying its status (never retried) and the backend's message for the banner.
   return { ok: false, kind: "server", message: text, status };
 }
@@ -604,7 +611,7 @@ async function liveEntryOptions(domain: ExamDomain, yearId: string | null): Prom
   const terms = cards.data
     .filter((card) => card.term_id && inScope.has(card.class_id))
     .sort((a, b) => (TERM_ORDER[a.term_type] ?? 9) - (TERM_ORDER[b.term_type] ?? 9))
-    .map((card) => ({ id: card.term_id, name: card.term_name, class_id: card.class_id }));
+    .map((card) => ({ id: card.term_id, name: card.term_name, class_id: card.class_id, term_type: card.term_type }));
   const classSubjects = arr(r.subjects).map((item) => {
     const x = rec(item);
     return { id: s(x.id), name: s(x.name), class_id: s(x.class_id) };

@@ -159,7 +159,8 @@ export type ResultsViewerRole = (typeof RESULTS_VIEWER_ROLES)[number];
  * the class teacher enters the student-wise traits and remarks.
  */
 export type ResultsViewer = {
-  role: ResultsViewerRole;
+  /** null = not known (live View Results: GET erp/results doesn't say; the scope is derived from its `visible` flags). */
+  role: ResultsViewerRole | null;
   report_scope: "full" | "own_subjects";
   /** null = every subject (full report). */
   visible_subject_ids: string[] | null;
@@ -177,16 +178,25 @@ export type ArmResultSummary = {
   class_arm_id: string;
   arm_name: string;
   assessment_mode: AssessmentMode;
-  student_count: number;
-  /** Subjects offered in the arm (Broad Sheet cards). */
-  subject_count: number;
+  /** null = not known (live View Results builds the cards from entry-options, which carries no counts). */
+  student_count: number | null;
+  /** Subjects offered in the arm (Broad Sheet cards). null = not known (live). */
+  subject_count: number | null;
   /** Mean of the averages of the students who have one; null for grade-based classes or when nobody has a result. */
   class_average: number | null;
+  /**
+   * Live only: the arm's own CLASS TERM (class_terms.id) for the selected
+   * term slot — every class has its own term rows, so the results call
+   * needs this, not the slot. Absent on the mock (one term all classes share).
+   */
+  term_id?: string;
+  term_name?: string;
 };
 
 export type ResultsArms = {
   academic_year_id: string;
   years: Array<{ id: string; name: string; is_current: boolean }>;
+  /** Mock: the year's terms. Live: the term SLOTS (id = term_type First|Second|Third) — each arm carries its class term. */
   terms: Array<{ id: string; name: string }>;
   term_id: string;
   /** Arms in the caller's results scope, classes in school order. */
