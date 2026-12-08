@@ -22,6 +22,7 @@ import type {
   SaveMarksInput,
   SaveStudentMarksInput,
   StudentMarksSheet,
+  StudentSubjectMarkInput,
   ReportVariant,
   ScaleLevel,
   SubjectMarkRow,
@@ -193,8 +194,13 @@ export const EXAM_LIVE = {
    * only (live 2026-12-08). Contract: reportProgressionApi.ts "LIVE".
    */
   rpProgress: true,
-  /** View Details: the student-wise entry, its marks pivot and report-only fields. */
-  rpStudentEntry: false,
+  /**
+   * View Details: the student-wise entry — marks pivot, term-remark comments,
+   * attendance (live 2026-12-08, GENERAL only; British waits for
+   * academicReport). Contract: examApi "LIVE STUDENT-WISE" +
+   * reportProgression/liveStudentEntryApi.ts.
+   */
+  rpStudentEntry: true,
   /** Psychomotor / Affective ratings (and British comment grades) on the entry. */
   rpTraits: false,
   /** Publish / Unpublish / Stamp, report-card generation and View PDF. */
@@ -624,6 +630,7 @@ async function liveEntryOptions(domain: ExamDomain, yearId: string | null): Prom
         name: s(x.name),
         arms: arr(x.arms).map((arm) => ({ id: s(rec(arm).id), name: s(rec(arm).name) })),
         assessment_mode: mode === "component_based" || mode === "grade_based" ? mode : null,
+        school_type_id: optText(x.school_type_id),
       } satisfies ExamEntryOptions["classes"][number];
     })
     .filter((cls) => cls.id && yearClassIds.has(cls.id));
@@ -737,4 +744,79 @@ export function getStudentMarks(examId: string, studentId: string): Promise<Crud
 
 export function saveStudentMarks(examId: string, studentId: string, input: SaveStudentMarksInput): Promise<CrudResult<StudentMarksSheet>> {
   return send("rpStudentEntry", "PUT", `erp/exams/${encodeURIComponent(examId)}/marks/students/${encodeURIComponent(studentId)}`, input, studentSheetFromWire);
+}
+
+// ---------------------------------------------------------------------------
+// LIVE STUDENT-WISE (Report Progression › View Details, EXAM_LIVE.rpStudentEntry;
+// backend src/modules/exams, read via gh at main 5e5bd0a, 2026-12-08).
+//   GET erp/exams/student-marks?class_id=&student_id=&term_id=&exam_id=
+//     (aliases class / student / term / point; class = a CLASS id, term =
+//     the class term, exam_id = the point's exam)
+//     -> { exam_id, student_id, name, seat_no, class_id, term_id,
+//          class_arm_id, entry_open, assessment_mode, assessment_structure
+//          (the exam's frozen snapshot), subjects[{ subject_id, name,
+//          subject_group, present, component_scores, subject_remark,
+//          mark_completed, mtg, grade_book }] }
+//     Rows = the subjects the caller may see for this student (admin: all;
+//     403 when a non-admin sees none). Same subject_marks rows as the
+//     subject-wise sheet.
+//   Write: there is NO student-wise PUT. Each changed subject is the
+//     subject-wise PUT erp/exams/:id/marks?subject_id=&class_arm_id= with a
+//     one-row body (an upsert — other students' rows are untouched), so a
+//     save is N independent requests and can partly fail.
+// ---------------------------------------------------------------------------
+
+export type LiveStudentMarks = { sheet: StudentMarksSheet; name: string; seat_no: string };
+
+/** The live student-marks GET, read into the student-wise sheet (the exam comes from the caller — the response has only its id). */
+function liveStudentSheetReader(exam: Exam): (data: unknown) => LiveStudentMarks | null {
+  return (data) => {
+    const r = rec(data);
+    if (!Array.isArray(r.subjects)) return null;
+    const studentId = s(r.student_id);
+    const name = s(r.name);
+    const snapshot = rec(r.assessment_structure);
+    const common = { exam, student_id: studentId, class_arm_id: s(r.class_arm_id), assessment_structure_id: optText(snapshot.id), entry_open: r.entry_open === true };
+    const head = { name, seat_no: s(r.seat_no) };
+    if (r.assessment_mode === "grade_based") {
+      // British: entry is a later stage — no grid is built (the screen says so).
+      return { ...head, sheet: { ...common, assessment_mode: "grade_based", auto_fill_attainment: false, structure: null, grade_scales: [], rating_scales: [], items: [] } };
+    }
+    const items = arr(r.subjects).map((value) => {
+      const x = rec(value);
+      // The row reader keys by student; the pivot keys each row by its subject.
+      return { ...liveMarkRowFromWire({ ...x, student_id: studentId, name }), subject_id: s(x.subject_id), subject_name: s(x.name) };
+    });
+    return { ...head, sheet: { ...common, assessment_mode: "component_based", structure: structureFromSnapshot(snapshot), items } };
+  };
+}
+
+export function getLiveStudentMarks(exam: Exam, classId: string, studentId: string, termId: string): Promise<CrudResult<LiveStudentMarks>> {
+  const query = new URLSearchParams({ class_id: classId, student_id: studentId, term_id: termId, exam_id: exam.id });
+  return send("rpStudentEntry", "GET", `erp/exams/student-marks?${query}`, undefined, liveStudentSheetReader(exam));
+}
+
+export type SubjectSaveOutcome = { subject_id: string; result: CrudResult<true> };
+
+/**
+ * One student's changed subjects, each as its own subject-wise PUT (one-row
+ * body), in order. Never all-or-nothing: every subject reports its own
+ * outcome so the screen can say which saved and which didn't.
+ */
+export async function saveLiveStudentSubjectMarks(examId: string, studentId: string, armId: string, rows: StudentSubjectMarkInput[]): Promise<SubjectSaveOutcome[]> {
+  const outcomes: SubjectSaveOutcome[] = [];
+  for (const row of rows) {
+    const body = [
+      {
+        student_id: studentId,
+        present: row.present,
+        component_scores: row.component_scores,
+        subject_remark: row.subject_remark.trim() ? row.subject_remark : null,
+        mark_completed: row.mark_completed,
+      },
+    ];
+    const result = await send("rpStudentEntry", "PUT", marksPath(examId, row.subject_id, armId), body, () => true as const);
+    outcomes.push({ subject_id: row.subject_id, result });
+  }
+  return outcomes;
 }

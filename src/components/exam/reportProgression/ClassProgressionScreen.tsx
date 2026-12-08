@@ -89,7 +89,6 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   // An action appears only when its flag is on the same backend as the rows (all mock -> all shown, as before).
   const wired = (domain: ExamDomain) => examUsesMock(domain) === examUsesMock("rpProgress");
   const publishWired = wired("rpPublish");
-  const entryWired = wired("rpStudentEntry");
   const viewerWired = wired("rpViewer");
   const sendWired = wired("rpSend");
 
@@ -188,6 +187,8 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   // Report management only ever targets rows the caller manages (subject-scoped rows are view-only).
   const targets = (ticked.length > 0 ? ticked : items).filter((row) => row.can_manage);
   const selectable = publishWired;
+  // View Details on live is General only this stage (British entry comes later): hidden on a British arm.
+  const entryWired = wired("rpStudentEntry") && !(live && data?.assessment_mode === "grade_based");
   const hasRowActions = entryWired || viewerWired || publishWired;
   const showArmColumn = !live;
   const publishTargets = targets.filter((row) => !row.published);
@@ -195,8 +196,12 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   const allTicked = visibleRows.length > 0 && ticked.length === visibleRows.length;
 
   const sendHref = `${reportProgressionClassHref(classId)}/send?${new URLSearchParams({ term: termId, point })}`;
-  const studentHref = (row: ProgressionStudent) =>
-    `${reportProgressionClassHref(classId)}/students/${encodeURIComponent(row.student_id)}?${new URLSearchParams({ term: termId, point })}`;
+  const studentHref = (row: ProgressionStudent) => {
+    // Live: the entry walks this arm's list, so it carries the year, arm and status too.
+    const query = live ? new URLSearchParams({ year: data?.academic_year_id ?? year, arm: armParam, term: termId, point }) : new URLSearchParams({ term: termId, point });
+    if (live && status !== "all") query.set("status", status);
+    return `${reportProgressionClassHref(classId)}/students/${encodeURIComponent(row.student_id)}?${query}`;
+  };
 
   let body;
   if (query.isPending) {

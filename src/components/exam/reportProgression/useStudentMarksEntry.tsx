@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AssessmentStructure } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import { allLeaves, examMarkColumns, shownTotal } from "@/lib/exam/markColumns";
 import type { GradeMarkRow, ScaleLevel, StudentMarksSheet, StudentSubjectGradeInput, StudentSubjectMarkInput, SubjectMarkRow } from "@/lib/exam/examTypes";
@@ -41,13 +41,38 @@ export function useStudentMarksEntry(sheet: StudentMarksSheet | null, structures
   const gradeSheet = sheet?.assessment_mode === "grade_based" ? sheet : null;
 
   // --- General (scores) -------------------------------------------------------
-  const structure = scoreSheet?.assessment_structure_id ? (structures?.find((item) => item.id === scoreSheet.assessment_structure_id) ?? null) : null;
+  // Live: the exam's frozen snapshot rides on the sheet; mock: look the structure up by id.
+  const structure =
+    scoreSheet?.structure !== undefined
+      ? scoreSheet.structure
+      : scoreSheet?.assessment_structure_id
+        ? (structures?.find((item) => item.id === scoreSheet.assessment_structure_id) ?? null)
+        : null;
   const groups = useMemo(() => (structure && scoreSheet ? examMarkColumns(structure, scoreSheet.exam) : []), [structure, scoreSheet]);
   const leaves = useMemo(() => allLeaves(groups), [groups]);
   const scoreRows = useMemo(() => (scoreSheet?.items ?? []).map(asSubjectRow), [scoreSheet]);
   const scoreBaseline = useMemo(() => toDraft(scoreRows, leaves), [scoreRows, leaves]);
   const [scoreDraft, setScoreDraft] = useState<Draft>({});
-  useEffect(() => setScoreDraft(scoreBaseline), [scoreBaseline]);
+  // A refetch of the SAME sheet (same exam + student) keeps rows still unsaved
+  // against the previous baseline — after a partial save, the subjects that
+  // failed keep what was typed; the saved ones match the new baseline. A
+  // different sheet starts clean.
+  const sheetIdentity = sheet ? `${sheet.exam.id}:${sheet.student_id}` : "";
+  const previous = useRef<{ identity: string; baseline: Draft }>({ identity: "", baseline: {} });
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { identity: sheetIdentity, baseline: scoreBaseline };
+    setScoreDraft((current) => {
+      if (before.identity !== sheetIdentity) return scoreBaseline;
+      const next: Draft = { ...scoreBaseline };
+      for (const id of Object.keys(scoreBaseline)) {
+        if (current[id] && before.baseline[id] && isRowDirty(current[id], before.baseline[id], leaves)) next[id] = current[id];
+      }
+      return next;
+    });
+    // leaves follow the baseline (same memo inputs).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scoreBaseline, sheetIdentity]);
   const scoreRule = useMemo(() => scoreAutoTickRule(leaves), [leaves]);
 
   // --- British (grades) -------------------------------------------------------
