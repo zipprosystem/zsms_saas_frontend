@@ -29,7 +29,7 @@ import {
 import { isLeaverStatus, passwordSetupFor, type Staff, type StaffAddress, type StaffStatusEventType } from "@/lib/hr/hrTypes";
 import { actorNamesByUserId, listStaff, staffQueryKey } from "@/lib/staff/staffApi";
 import { useHrReferenceData } from "@/components/hr/useHrReferenceData";
-import { ClassArmChip, StaffAvatar, StaffStatusBadge } from "@/components/hr/StaffBadges";
+import { ClassArmChip, groupSubjectsByArm, StaffAvatar, StaffStatusBadge } from "@/components/hr/StaffBadges";
 
 /**
  * The backend's default password — shown ONLY for staff without a usable
@@ -197,11 +197,7 @@ export function StaffProfile({ staffId, onClose, onEdit, onResume, onStatusActio
     <span />
   );
 
-  const subjectsBySubject = staff
-    ? Array.from(
-        staff.subject_assignments.reduce((map, row) => map.set(row.subject_id, [...(map.get(row.subject_id) ?? []), row]), new Map<string, Staff["subject_assignments"]>()),
-      )
-    : [];
+  const subjectsByArm = staff ? groupSubjectsByArm(staff.subject_assignments) : [];
   const armLabel = (classId: string, sectionId: string) =>
     t("hr.staffs.classArm", { className: refs.className(classId), armName: refs.armName(sectionId) });
   const credentialsIssued = !!staff?.credentials_issued_at;
@@ -283,16 +279,12 @@ export function StaffProfile({ staffId, onClose, onEdit, onResume, onStatusActio
                       <DetailItem
                         label={t("hr.wizard.sections.subjects.title")}
                         value={
-                          subjectsBySubject.length === 0 ? null : (
+                          subjectsByArm.length === 0 ? null : (
                             <span className="flex flex-col gap-2">
-                              {subjectsBySubject.map(([subjectId, rows]) => (
-                                <span key={subjectId} className="flex flex-col gap-1">
-                                  {refs.subjectName(subjectId)}
-                                  <span className="flex flex-wrap gap-1">
-                                    {rows.map((row) => (
-                                      <ClassArmChip key={`${row.class_id}-${row.section_id}`} label={armLabel(row.class_id, row.section_id)} colorIndex={refs.classIndex(row.class_id)} />
-                                    ))}
-                                  </span>
+                              {subjectsByArm.map((group) => (
+                                <span key={group.key} className="flex flex-col items-start gap-1">
+                                  <ClassArmChip label={armLabel(group.classId, group.sectionId)} colorIndex={refs.classIndex(group.classId)} />
+                                  <span className="pl-1 text-text-secondary">{group.subjectIds.map(refs.subjectName).join(", ")}</span>
                                 </span>
                               ))}
                             </span>

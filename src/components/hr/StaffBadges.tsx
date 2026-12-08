@@ -61,6 +61,24 @@ const CHIP_CLASSES = [
 ];
 
 /** Class-arm chip. Colour keyed by the class's position, so every arm of one class shares a colour (as in the Figma). */
+export type ArmSubjectGroup = { key: string; classId: string; sectionId: string; subjectIds: string[] };
+
+/**
+ * A staff's subject assignments grouped by class-arm (first-seen order), each
+ * with that arm's distinct subjects. Shared by the Staff list, its export and
+ * the profile panel, so they always group the same way.
+ */
+export function groupSubjectsByArm(assignments: Staff["subject_assignments"]): ArmSubjectGroup[] {
+  const byArm = new Map<string, ArmSubjectGroup>();
+  for (const assignment of assignments) {
+    const key = `${assignment.class_id}:${assignment.section_id}`;
+    const group = byArm.get(key) ?? { key, classId: assignment.class_id, sectionId: assignment.section_id, subjectIds: [] };
+    if (!group.subjectIds.includes(assignment.subject_id)) group.subjectIds.push(assignment.subject_id);
+    byArm.set(key, group);
+  }
+  return Array.from(byArm.values());
+}
+
 export function ClassArmChip({ label, colorIndex }: { label: string; colorIndex: number }) {
   return (
     <span
