@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSender } from "@/lib/exam/examApi";
+import { examSender, examUsesMock, getEntryOptions, walkLive } from "@/lib/exam/examApi";
+import { liveArmsForSlot, type LiveArm } from "@/lib/exam/liveArmScope";
 import type { AssessmentMode } from "@/lib/setup/assessmentConfiguration/assessmentStructure";
 import { studentEntryQueryKeys } from "@/lib/exam/reportProgression/studentEntryApi";
 import type { CommentGradeRole, CommentRole, ProgressionSection, ProgressionSectionKey } from "@/lib/exam/reportProgression/studentEntryApi";
@@ -104,13 +105,16 @@ export type MissingItem =
   | { kind: "remark"; role: CommentRole }
   /** British: a graded comment's grade (Form Tutor / Boarding House) not given. */
   | { kind: "grade"; role: CommentGradeRole }
-  | { kind: "attendance" };
+  | { kind: "attendance" }
+  /** Live: the backend's own label for a non-subject item (shown as sent). */
+  | { kind: "text"; label: string };
 
 export type ProgressionActor = { staff_id: string | null; name: string | null };
 
 /** Who did what last on this report (entry, traits, publish, stamp). by.name null = a school admin. */
 export type ProgressionActivity = {
-  kind: "marks" | "traits" | "comments" | "published" | "unpublished" | "stamped";
+  /** null = not said (live: the backend sends only when and who). */
+  kind: "marks" | "traits" | "comments" | "published" | "unpublished" | "stamped" | null;
   at: string;
   by: ProgressionActor | null;
 };
@@ -129,7 +133,8 @@ export type ProgressionStudent = {
   latest_activity: ProgressionActivity | null;
   /** null = not published. at = the publish date (the Time Stamp column). */
   published: { at: string; by: ProgressionActor | null } | null;
-  stamped: { at: string; by: ProgressionActor | null } | null;
+  /** at null = not said (live sends only a stamped flag). */
+  stamped: { at: string | null; by: ProgressionActor | null } | null;
   /** The published PDF (DEC-008 backend job). null until that exists — View PDF falls back to the on-screen report. */
   pdf_file_id: string | null;
   pdf_url: string | null;
@@ -137,6 +142,10 @@ export type ProgressionStudent = {
   can_manage: boolean;
   /** The subjects this row is scoped to; null = the whole report. */
   visible_subject_ids: string[] | null;
+  /** Live only: the row's report card (publish / stamp act on it) — null = none generated yet. */
+  report_card_id?: string | null;
+  /** Live only: the backend's derived View PDF flag (published AND a PDF) — read, never re-derived. */
+  view_pdf?: boolean;
 };
 
 type YearOption = { id: string; name: string; is_current: boolean };
@@ -181,6 +190,11 @@ export type ClassProgression = {
   /** Any row is limited to the caller's subject(s). */
   subject_scoped: boolean;
   items: ProgressionStudent[];
+  /** Live (per-arm) view only: the arm shown and the arms in scope (the class / arm filter). */
+  arm?: LiveArm;
+  arms?: LiveArm[];
+  /** Live: the shown class term's slot (First / Second / Third) — the landing's term filter. */
+  slot?: string;
 };
 
 export type ProgressionAction = "publish" | "unpublish" | "stamp";
@@ -299,4 +313,267 @@ export function runProgressionAction(
  */
 export function publishedPdfUrl(row: ProgressionStudent): string | null {
   return row.published && row.pdf_url ? row.pdf_url : null;
+}
+
+// ---------------------------------------------------------------------------
+// LIVE (EXAM_LIVE.rpProgress) — deployed backend 9b2f4ea
+// (src/modules/report-progression, read via gh 2026-12-08). READ only.
+//
+//   PER ARM: completeness (and positions) are per class arm — arms are
+//   never merged into a class-wide list. The landing groups arm cards
+//   under their class for navigation only.
+//
+//   GET erp/report-progression/class-cards?variant=progress|full
+//       &academic_year_id=&class_id=&term_id=(class term)&page&limit(≤200)
+//     -> { items: [{ class_id, class_name, class_arm_id, class_arm_name,
+//          term_id, exam_id, variant, assessment_mode,
+//          completeness_percent, completeness: { percent, complete } }],
+//          total, page, limit, has_more, note }
+//     One card per arm; the percent = the mean of the arm's students'.
+//     Arms the caller can't read (403) or with no active exam (404) are
+//     skipped server-side. No counts, years, terms or scope — the cards are
+//     built from entry-options (liveArmScope.ts) and this only adds the %.
+//     Called once PER CLASS (class_id + its class term) so one class
+//     failing (e.g. a British arm erroring) never sinks the whole list.
+//
+//   GET erp/report-progression/:class_arm_id/students?term_id=&variant=&exam_id=&page&limit(≤200)
+//     -> { class_arm_id, term_id, exam_id, variant, assessment_mode,
+//          items: [{ student_id, name, seat_no, completeness_percent,
+//            completeness: { percent, complete, filled, total,
+//              missing: [{ field, label, subject_id, subject_name }],
+//              sections: { scores, comments, attendance, traits } },
+//            latest_activity_at (Postgres text timestamp), latest_activity_by
+//            (staff name | null), attendance, remarks, signatures (ARRAY here),
+//            report_card: { id, status, variant, published_at, stamped,
+//              pdf_file_id, view_pdf } | null }],
+//          total, page, limit, has_more, note }
+//     No status filter (published / unpublished is filtered on screen), no
+//     admission_no / photo / can_manage (the API's 403 is the gate).
+//
+//   point -> variant: variantOfPoint (ca -> progress, exam -> full). No
+//   exam_id is sent: the backend resolves the term's latest active exam
+//   and reads the whole term (FLAGGED — the % is the backend's, display only).
+// ---------------------------------------------------------------------------
+
+/** Whether the landing + arm view read the deployed backend. */
+export function rpProgressLive(): boolean {
+  return !examUsesMock("rpProgress");
+}
+
+/** A live landing card: one arm, its class term for the slot, and the backend's percent (null = not available). */
+export type ProgressionArmCard = LiveArm & { progression_percent: number | null; complete: boolean | null };
+
+export type ProgressionArms = {
+  academic_year_id: string;
+  years: YearOption[];
+  /** Term slots (First / Second / Third). */
+  terms: TermOption[];
+  /** The chosen slot. */
+  term_id: string;
+  full_scope: boolean;
+  items: ProgressionArmCard[];
+  /** Classes whose progression read failed — their cards show no percent. */
+  unavailable_class_ids: string[];
+};
+
+export const liveProgressionQueryKeys = {
+  arms: (yearId: string, slot: string, point: ProgressionPoint) => ["exam", "rp-progress", "arms", yearId, slot, point] as const,
+  arm: (yearId: string, armId: string, termId: string, point: ProgressionPoint) => ["exam", "rp-progress", "arm", yearId, armId, termId, point] as const,
+};
+
+function num(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+  return null;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
+}
+
+function percentOf(value: unknown): number | null {
+  const n = num(value);
+  return n === null ? null : Math.max(0, Math.min(100, Math.round(n)));
+}
+
+/**
+ * A wire timestamp as ISO, or null. latest_activity_at is Postgres
+ * `::text` ("2026-12-08 10:11:12.123456+00"), which Date can't parse in
+ * every browser: space -> T, fraction cut to ms, "+00" -> "+00:00".
+ */
+export function isoTimestamp(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const normalized = value
+    .trim()
+    .replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T")
+    .replace(/(\.\d{3})\d+/, "$1")
+    .replace(/(:\d{2}(?:\.\d+)?[+-]\d{2})$/, "$1:00");
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+type LiveClassCard = { class_arm_id: string; term_id: string; percent: number | null; complete: boolean | null };
+
+function liveClassCardFromWire(value: unknown): LiveClassCard {
+  const r = rec(value);
+  const completeness = rec(r.completeness);
+  return {
+    class_arm_id: text(r.class_arm_id),
+    term_id: text(r.term_id),
+    percent: percentOf(r.completeness_percent ?? completeness.percent),
+    complete: typeof completeness.complete === "boolean" ? completeness.complete : null,
+  };
+}
+
+/** The landing's per-arm cards: entry-options' arms for the slot + each class's class-cards percent. */
+export async function getProgressionArms(yearId: string, slotId: string, point: ProgressionPoint): Promise<CrudResult<ProgressionArms>> {
+  const options = await getEntryOptions(yearId || null, "rpProgress");
+  if (!options.ok) return options;
+  const { academic_year_id, years, full_scope } = options.data;
+  const { slots, slot, arms } = liveArmsForSlot(options.data, slotId);
+
+  const classTerms = new Map<string, string>();
+  for (const arm of arms) classTerms.set(arm.class_id, arm.term_id);
+  const variant = variantOfPoint(point);
+  const reads = await Promise.all(
+    Array.from(classTerms, async ([classId, termId]) => {
+      const query = new URLSearchParams({ variant, academic_year_id, class_id: classId, term_id: termId });
+      return { classId, result: await walkLive("rpProgress", `erp/report-progression/class-cards?${query}`, liveClassCardFromWire) };
+    }),
+  );
+
+  const percents = new Map<string, LiveClassCard>();
+  const unavailable: string[] = [];
+  for (const { classId, result } of reads) {
+    if (!result.ok) {
+      unavailable.push(classId);
+      continue;
+    }
+    for (const card of result.data) percents.set(`${card.class_arm_id}:${card.term_id}`, card);
+  }
+  const items: ProgressionArmCard[] = arms.map((arm) => {
+    const card = percents.get(`${arm.class_arm_id}:${arm.term_id}`);
+    return { ...arm, progression_percent: card?.percent ?? null, complete: card?.complete ?? null };
+  });
+  return { ok: true, data: { academic_year_id, years, terms: slots, term_id: slot, full_scope, items, unavailable_class_ids: unavailable } };
+}
+
+function liveMissingFromWire(value: unknown): MissingItem | null {
+  const r = rec(value);
+  const subject = text(r.subject_name);
+  if (text(r.subject_id) || subject) return { kind: "subject", label: subject || text(r.label) };
+  const label = text(r.label) || text(r.field);
+  return label ? { kind: "text", label } : null;
+}
+
+/** One live arm-view row, in the screen's shape. Counts and labels come as sent; nothing is recomputed. */
+export function liveProgressionRowFromWire(value: unknown, arm: LiveArm): ProgressionStudent | null {
+  const r = rec(value);
+  const studentId = text(r.student_id);
+  if (!studentId) return null;
+  const completeness = rec(r.completeness);
+  const card = r.report_card && typeof r.report_card === "object" ? rec(r.report_card) : null;
+  const activityAt = isoTimestamp(r.latest_activity_at);
+  const activityBy = text(r.latest_activity_by).trim();
+  const publishedAt = card && card.status === "published" ? isoTimestamp(card.published_at) : null;
+  return {
+    student_id: studentId,
+    student_name: text(r.name),
+    // No admission_no on the wire — the seat number stands in (as on live View Results).
+    admission_no: text(r.seat_no),
+    photo_url: null,
+    class_arm_id: arm.class_arm_id,
+    arm_name: arm.arm_name,
+    filled: num(completeness.filled) ?? 0,
+    required: num(completeness.total) ?? 0,
+    progression_percent: percentOf(r.completeness_percent ?? completeness.percent) ?? 0,
+    missing: (Array.isArray(completeness.missing) ? completeness.missing : []).map(liveMissingFromWire).filter((item): item is MissingItem => item !== null),
+    latest_activity: activityAt ? { kind: null, at: activityAt, by: activityBy ? { staff_id: null, name: activityBy } : null } : null,
+    published: publishedAt ? { at: publishedAt, by: null } : null,
+    stamped: card?.stamped === true ? { at: null, by: null } : null,
+    pdf_file_id: card && typeof card.pdf_file_id === "string" ? card.pdf_file_id : null,
+    pdf_url: null,
+    // Live rows carry no scope flag: the API's 403 gates report management.
+    can_manage: true,
+    visible_subject_ids: null,
+    report_card_id: card && typeof card.id === "string" ? card.id : null,
+    view_pdf: card?.view_pdf === true,
+  };
+}
+
+/**
+ * One ARM's students (never a class-wide merge), in the class view's
+ * shape. The scope (class, arm, the class's terms) comes from
+ * entry-options; `termId` = the class term (defaults to the arm's first).
+ * The status filter is applied on screen. 403 when the arm isn't in scope.
+ */
+export async function getArmProgression(yearId: string, armId: string, termId: string, point: ProgressionPoint): Promise<CrudResult<ClassProgression>> {
+  const options = await getEntryOptions(yearId || null, "rpProgress");
+  if (!options.ok) return options;
+  const { academic_year_id, years, classes } = options.data;
+  const cls = classes.find((item) => item.arms.some((arm) => arm.id === armId));
+  const armOption = cls?.arms.find((arm) => arm.id === armId);
+  if (!cls || !armOption) return { ok: false, kind: "forbidden" };
+  const slotOf = (item: { name: string; term_type?: string }) => item.term_type || item.name;
+  const ownTerms = options.data.terms.filter((item) => item.class_id === cls.id);
+  // termId may be another class's term (switching arm across classes): keep its slot.
+  const asked = options.data.terms.find((item) => item.id === termId);
+  const term = ownTerms.find((item) => item.id === termId) ?? (asked ? ownTerms.find((item) => slotOf(item) === slotOf(asked)) : undefined) ?? ownTerms[0];
+  if (!term) return { ok: false, kind: "conflict" };
+  const classTerms = ownTerms.map((item) => ({ id: item.id, name: item.name }));
+
+  const arms: LiveArm[] = classes.flatMap((item) =>
+    item.arms.map((arm) => ({
+      class_id: item.id,
+      class_name: item.name,
+      class_arm_id: arm.id,
+      arm_name: arm.name,
+      assessment_mode: item.assessment_mode ?? "component_based",
+      // Each arm's own class term is resolved when it is opened.
+      term_id: "",
+      term_name: "",
+    })),
+  );
+  const arm: LiveArm = {
+    class_id: cls.id,
+    class_name: cls.name,
+    class_arm_id: armOption.id,
+    arm_name: armOption.name,
+    assessment_mode: cls.assessment_mode ?? "component_based",
+    term_id: term.id,
+    term_name: term.name,
+  };
+
+  const query = new URLSearchParams({ term_id: term.id, variant: variantOfPoint(point) });
+  const rows = await walkLive("rpProgress", `erp/report-progression/${encodeURIComponent(armId)}/students?${query}`, (item) => liveProgressionRowFromWire(item, arm));
+  if (!rows.ok) return rows;
+  return {
+    ok: true,
+    data: {
+      class_id: cls.id,
+      class_name: cls.name,
+      school_type_name: null,
+      assessment_mode: arm.assessment_mode,
+      academic_year_id,
+      years,
+      terms: classTerms,
+      term_id: term.id,
+      term_name: term.name,
+      point,
+      classes: [],
+      can_manage: true,
+      subject_scoped: false,
+      items: rows.data.filter((row): row is ProgressionStudent => row !== null),
+      arm,
+      arms,
+      slot: slotOf(term),
+    },
+  };
+}
+
+/** Live: published / unpublished is filtered on screen (the API has no status filter). */
+export function filterByPublishStatus(rows: ProgressionStudent[], status: PublishStatusFilter): ProgressionStudent[] {
+  if (status === "published") return rows.filter((row) => !!row.published);
+  if (status === "unpublished") return rows.filter((row) => !row.published);
+  return rows;
 }

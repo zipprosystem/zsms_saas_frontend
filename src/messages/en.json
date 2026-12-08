@@ -3990,6 +3990,14 @@
       }
     },
     "reportProgression": {
+      "live": {
+        "unavailable": "Progression not available",
+        "someUnavailable": "Progression couldn't be loaded for: {classes}. Their cards show no percentage.",
+        "chooseArm": "Open a class arm from Report Progression to see its students.",
+        "backToList": "Back to Report Progression",
+        "readOnly": "Read-only for now: publishing, stamping, View Details and View Report will be connected in later updates.",
+        "armFilter": "Class / arm"
+      },
       "title": "Report Progression",
       "subtitle": "How complete each class's reports are, and publish or stamp them when they're ready.",
       "noAccess": "You don't have access to Report Progression.",

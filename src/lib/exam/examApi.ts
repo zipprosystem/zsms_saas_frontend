@@ -188,8 +188,11 @@ export const EXAM_LIVE = {
    * own; every one has its own sender, query-key namespace and acting-as
    * domain (reportProgression/*Api.ts). Live contract: backend 9b2f4ea.
    */
-  /** Landing (per-arm cards + progression %) and the arm view's rows — READ only. */
-  rpProgress: false,
+  /**
+   * Landing (per-arm cards + progression %) and the arm view's rows — READ
+   * only (live 2026-12-08). Contract: reportProgressionApi.ts "LIVE".
+   */
+  rpProgress: true,
   /** View Details: the student-wise entry, its marks pivot and report-only fields. */
   rpStudentEntry: false,
   /** Psychomotor / Affective ratings (and British comment grades) on the entry. */

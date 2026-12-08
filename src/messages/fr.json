@@ -3998,6 +3998,14 @@
       }
     },
     "reportProgression": {
+      "live": {
+        "unavailable": "Progression indisponible",
+        "someUnavailable": "La progression n'a pas pu être chargée pour : {classes}. Leurs cartes n'affichent pas de pourcentage.",
+        "chooseArm": "Ouvrez une section depuis la progression des bulletins pour voir ses élèves.",
+        "backToList": "Retour à la progression des bulletins",
+        "readOnly": "Lecture seule pour l'instant : la publication, le tampon, Voir les détails et Voir le bulletin seront connectés dans de prochaines mises à jour.",
+        "armFilter": "Classe / section"
+      },
       "title": "Progression des bulletins",
       "subtitle": "Le niveau de complétude des bulletins de chaque classe ; publiez-les ou tamponnez-les quand ils sont prêts.",
       "noAccess": "Vous n'avez pas accès à la progression des bulletins.",

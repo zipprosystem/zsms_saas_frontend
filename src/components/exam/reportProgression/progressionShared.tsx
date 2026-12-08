@@ -79,6 +79,8 @@ export function useMissingLabel(): (item: MissingItem) => string {
     if (item.kind === "psychomotor" || item.kind === "affective") return t(item.kind, { count: item.count });
     if (item.kind === "remark") return t(`remark.${item.role}`);
     if (item.kind === "grade") return t(`grade.${item.role}`);
+    // Live: the backend's label, shown as sent.
+    if (item.kind === "text") return item.label;
     return t("attendance");
   };
 }

@@ -13,19 +13,26 @@ import {
   getProgressionClasses,
   isProgressionPoint,
   reportProgressionQueryKeys,
+  rpProgressLive,
   type ProgressionClassCard,
   type ProgressionPoint,
 } from "@/lib/exam/reportProgression/reportProgressionApi";
 import { PointSelect, ProgressionBar, SearchBox, useCanSee } from "@/components/exam/reportProgression/progressionShared";
+import { LiveProgressionLanding } from "@/components/exam/reportProgression/LiveProgressionLanding";
+
+/** Academics › Exam › Report Progression — live (per-arm cards, EXAM_LIVE.rpProgress) or the mock landing. */
+export function ReportProgressionScreen() {
+  return rpProgressLive() ? <LiveProgressionLanding /> : <MockReportProgressionScreen />;
+}
 
 /**
- * Academics › Exam › Report Progression — landing (Figma 2499:355273):
+ * The MOCK landing (Figma 2499:355273; dev bypass / rpProgress off):
  * one card per class in scope with its students, subjects and the
  * PROGRESSION % (derived by the backend: filled ÷ required, §7.30) for
  * the chosen term + point; "View Class Progression" opens the class.
  * URL state: ?year&term&point&class (filter)&q (search class / type / term).
  */
-export function ReportProgressionScreen() {
+function MockReportProgressionScreen() {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.reportProgression.${key}`, values);
   const router = useRouter();
