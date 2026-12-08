@@ -4003,7 +4003,7 @@
         "someUnavailable": "La progression n'a pas pu être chargée pour : {classes}. Leurs cartes n'affichent pas de pourcentage.",
         "chooseArm": "Ouvrez une section depuis la progression des bulletins pour voir ses élèves.",
         "backToList": "Retour à la progression des bulletins",
-        "readOnly": "Lecture seule pour l'instant : la publication, le tampon, Voir les détails et Voir le bulletin seront connectés dans de prochaines mises à jour.",
+        "readOnly": "La publication, le tampon et Voir le bulletin seront connectés dans de prochaines mises à jour. Utilisez Voir les détails pour saisir les notes, appréciations et l'assiduité d'un élève.",
         "armFilter": "Classe / section"
       },
       "title": "Progression des bulletins",
@@ -4357,6 +4357,16 @@
         },
         "toast": {
           "saved": "Bulletin enregistré"
+        },
+        "live": {
+          "british": "La saisie par élève pour les classes britanniques (Academic Report) n'est pas encore disponible ici.",
+          "entryClosed": "La saisie des notes est close pour cet examen : les notes sont en lecture seule. Les appréciations et l'assiduité peuvent encore être enregistrées.",
+          "failedTitle": "{count, plural, one {# modification n'a pas été enregistrée} other {# modifications n'ont pas été enregistrées}}. Elles restent à l'écran, vous pouvez réessayer :",
+          "failedItem": "{item} : {reason}",
+          "savedItems": "Enregistré : {items}",
+          "partialToast": "{count, plural, one {# modification n'a pas été enregistrée} other {# modifications n'ont pas été enregistrées}}",
+          "remarksError": "Les appréciations n'ont pas pu être chargées.",
+          "detailError": "La progression du bulletin n'a pas pu être chargée."
         }
       }
     }

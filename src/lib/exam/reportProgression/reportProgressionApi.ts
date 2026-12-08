@@ -177,6 +177,8 @@ export type ClassProgression = {
   class_id: string;
   class_name: string;
   school_type_name: string | null;
+  /** Live only: the class's School Type id (its result template drives View Details' comment slots). */
+  school_type_id?: string | null;
   assessment_mode: AssessmentMode;
   academic_year_id: string;
   years: YearOption[];
@@ -553,6 +555,7 @@ export async function getArmProgression(yearId: string, armId: string, termId: s
       class_id: cls.id,
       class_name: cls.name,
       school_type_name: null,
+      school_type_id: cls.school_type_id ?? null,
       assessment_mode: arm.assessment_mode,
       academic_year_id,
       years,

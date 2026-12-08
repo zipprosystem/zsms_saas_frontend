@@ -18,7 +18,14 @@ export type ExamArmOption = { id: string; name: string };
  * component_based -> Manage Exam Result (scores), grade_based -> Academic
  * Report (British grades). null/absent = unknown, shown on both screens.
  */
-export type ExamClassOption = { id: string; name: string; arms: ExamArmOption[]; assessment_mode: AssessmentMode | null };
+export type ExamClassOption = {
+  id: string;
+  name: string;
+  arms: ExamArmOption[];
+  assessment_mode: AssessmentMode | null;
+  /** Live only: the class's School Type (its result template drives the report-only fields). */
+  school_type_id?: string | null;
+};
 /** A subject offered to one class-arm. `scoped` lists are already cut down to the caller's effective_scope by the backend. */
 export type ExamSubjectOption = { class_arm_id: string; subject_id: string; subject_name: string };
 

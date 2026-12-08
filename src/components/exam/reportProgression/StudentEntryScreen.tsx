@@ -6,14 +6,13 @@ import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SelectField } from "@/components/ui/Select";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
-import { TextareaField } from "@/components/ui/Textarea";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
 import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
 import { NAV_PERMISSIONS } from "@/lib/auth/navPermissions";
 import { assessmentStructuresMockService } from "@/lib/setup/assessmentConfiguration/assessmentStructuresApi";
-import { getStudentMarks, saveStudentMarks, studentMarksQueryKey } from "@/lib/exam/examApi";
+import { examUsesMock, getStudentMarks, saveStudentMarks, studentMarksQueryKey } from "@/lib/exam/examApi";
 import { resultsQueryKeys } from "@/lib/exam/resultsApi";
 import { reportQueryKeys } from "@/lib/exam/report/reportPayload";
 import {
@@ -21,6 +20,7 @@ import {
   invalidateReportProgression,
   isProgressionPoint,
   isPublishStatusFilter,
+  rpProgressLive,
   type ProgressionPoint,
   type PublishStatusFilter,
   variantOfPoint,
@@ -33,23 +33,21 @@ import {
   saveReportFields,
   studentEntryQueryKey,
   studentEntryQueryKeys,
-  type Attendance,
   type CommentGradeRole,
-  type CommentGrades,
   type Remarks,
   type ReportField,
   type StudentEntry,
 } from "@/lib/exam/reportProgression/studentEntryApi";
 import { examOptionLabel, failureMessage, InfoItem, MockActingAsPicker, Notice, useMockActingAs, useUnsavedGuard } from "@/components/exam/examEntryShared";
 import { reportProgressionClassHref } from "@/components/exam/examTabsConfig";
-import { GenerateWithAiButton, PointSelect, ProgressionBar, StudentAvatar, useCanSee, useMissingLabel } from "@/components/exam/reportProgression/progressionShared";
+import { PointSelect, ProgressionBar, StudentAvatar, useCanSee, useMissingLabel } from "@/components/exam/reportProgression/progressionShared";
 import { useStudentMarksEntry } from "@/components/exam/reportProgression/useStudentMarksEntry";
 import { StudentTraitsModal } from "@/components/exam/reportProgression/StudentTraitsModal";
 import { StudentReportViewer } from "@/components/exam/results/StudentReportViewer";
 import { AnalyzeWithAiButton } from "@/components/exam/broadsheet/broadsheetShared";
 import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
-
-const REMARK_MAX = 500;
+import { AttendanceBox, CommentField } from "@/components/exam/reportProgression/reportFieldInputs";
+import { LiveStudentEntryScreen } from "@/components/exam/reportProgression/LiveStudentEntryScreen";
 
 /** grades: British comment grade per role, "" = not graded. */
 type FieldsDraft = { remarks: Remarks; present: string; grades: Record<CommentGradeRole, string> };
@@ -70,6 +68,14 @@ function parsePresent(text: string, total: number): number | null {
 }
 
 /**
+ * View Details: on the deployed backend when EXAM_LIVE.rpStudentEntry is on
+ * (and the arm rows it walks — rpProgress — are live too), else the mock.
+ */
+export function StudentEntryScreen(props: { classId: string; studentId: string }) {
+  return !examUsesMock("rpStudentEntry") && rpProgressLive() ? <LiveStudentEntryScreen {...props} /> : <MockStudentEntryScreen {...props} />;
+}
+
+/**
  * Report Progression › View Details (Stage 2, Figma 2499:354994): one
  * student's report for a term × point. The marks table is the subject-wise
  * entry pivoted to this student (useStudentMarksEntry — same grids, drafts,
@@ -80,7 +86,7 @@ function parsePresent(text: string, total: number): number | null {
  * 1: a subject teacher sees only their subject rows and no report fields.
  * URL: ?term&point&status&exam.
  */
-export function StudentEntryScreen({ classId, studentId }: { classId: string; studentId: string }) {
+function MockStudentEntryScreen({ classId, studentId }: { classId: string; studentId: string }) {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.reportProgression.entry.${key}`, values);
   const router = useRouter();
@@ -286,7 +292,14 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
   const setPresent = (value: string) => setFields((current) => ({ ...current, present: value }));
   const attendanceBox =
     attendanceField && entry.attendance ? (
-      <AttendanceBox attendance={entry.attendance} editable={attendanceField.editable} value={fields.present} invalid={presentInvalid} onChange={setPresent} />
+      <AttendanceBox
+        total={entry.attendance.total_sessions}
+        basis={{ days: entry.attendance.open_days, sessions: entry.attendance.sessions_per_day }}
+        editable={attendanceField.editable}
+        value={fields.present}
+        invalid={presentInvalid}
+        onChange={setPresent}
+      />
     ) : null;
 
   return (
@@ -502,121 +515,6 @@ export function StudentEntryScreen({ classId, studentId }: { classId: string; st
       {/* Stage 3: rate the student's Psychomotor Skills / Affective Domain (General, Exam point). */}
       <StudentTraitsModal kind={traitsDialog} studentId={studentId} termId={entry.term_id} onClose={() => setTraitsDialog(null)} />
       {dialog}
-    </div>
-  );
-}
-
-/**
- * One report comment. British Form Tutor / Boarding House: its grade (the
- * British Progress Grade scale) sits in front of it, as the report prints it.
- * "Generate with AI" is the Phase 5 hook (drafts the comment as
- * term_remark.source = ai_draft) — disabled until then.
- */
-function CommentField({
-  field,
-  value,
-  onChange,
-  grade,
-}: {
-  field: Extract<ReportField, { kind: "comment" }>;
-  value: string;
-  onChange: (value: string) => void;
-  grade: { scale: CommentGrades["scale"]; value: string; onChange: (value: string) => void } | null;
-}) {
-  const t = useTranslations("exam.reportProgression.entry.fields");
-  const id = `report-comment-${field.key}`;
-  const textarea = (
-    <TextareaField
-        id={id}
-        label={t(`roles.${field.role}`)}
-        value={value}
-        maxLength={REMARK_MAX}
-        rows={3}
-        readOnly={!field.editable}
-        disabled={!field.editable}
-        placeholder={field.editable ? t("placeholder") : t("empty")}
-        onChange={(event) => onChange(event.target.value)}
-      />
-  );
-  return (
-    <div className="flex flex-col gap-1">
-      {grade ? (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-          <div className="w-full shrink-0 sm:w-44">
-            <SelectField
-              id={`${id}-grade`}
-              label={t("grade.label")}
-              value={grade.value}
-              disabled={!field.editable}
-              onChange={(event) => grade.onChange(event.target.value)}
-            >
-              <option value="">{t("grade.none")}</option>
-              {grade.scale.map((level) => (
-                <option key={level.id} value={level.id}>
-                  {t("grade.option", { value: level.value, label: level.label })}
-                </option>
-              ))}
-            </SelectField>
-          </div>
-          <div className="min-w-0 flex-1">{textarea}</div>
-        </div>
-      ) : (
-        textarea
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-text-muted">
-          {field.editable ? t("count", { count: value.length, max: REMARK_MAX }) : t(field.key === "class_teacher" ? "readOnlyClassTeacher" : "readOnlyOther")}
-        </span>
-        {field.editable ? <GenerateWithAiButton /> : null}
-      </div>
-    </div>
-  );
-}
-
-/** Present-count entry; total and absent are derived (open days × sessions per day; total − present). */
-function AttendanceBox({
-  attendance,
-  editable,
-  value,
-  invalid,
-  onChange,
-}: {
-  attendance: Attendance;
-  editable: boolean;
-  value: string;
-  invalid: boolean;
-  onChange: (value: string) => void;
-}) {
-  const t = useTranslations("exam.reportProgression.entry.attendance");
-  const parsed = value.trim() && !invalid ? Number(value) : null;
-  const absent = parsed === null ? null : attendance.total_sessions - parsed;
-  return (
-    <div className="flex w-full flex-col gap-1.5 rounded-lg border border-border bg-background p-3 md:w-56">
-      <label htmlFor="report-attendance-present" className="text-sm font-medium text-text-primary">
-        {t("label")}
-      </label>
-      <div className="flex items-center gap-2">
-        <input
-          id="report-attendance-present"
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={attendance.total_sessions}
-          step={1}
-          value={value}
-          disabled={!editable}
-          onChange={(event) => onChange(event.target.value)}
-          aria-invalid={invalid || undefined}
-          className={`h-10 w-24 rounded-md border bg-surface px-2 text-center text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed disabled:opacity-60 ${
-            invalid ? "border-error text-error" : "border-border"
-          }`}
-        />
-        <span className="text-sm text-text-secondary">{t("outOf", { total: attendance.total_sessions })}</span>
-      </div>
-      <span className="text-xs text-text-muted">{t("absent", { absent: absent ?? "—" })}</span>
-      <span className="text-xs text-text-muted">{t("basis", { days: attendance.open_days, sessions: attendance.sessions_per_day })}</span>
-      {invalid ? <span className="text-xs text-error">{t("invalid", { total: attendance.total_sessions })}</span> : null}
-      {!editable ? <span className="text-xs text-text-muted">{t("readOnly")}</span> : null}
     </div>
   );
 }

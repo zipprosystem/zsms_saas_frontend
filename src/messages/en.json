@@ -3995,7 +3995,7 @@
         "someUnavailable": "Progression couldn't be loaded for: {classes}. Their cards show no percentage.",
         "chooseArm": "Open a class arm from Report Progression to see its students.",
         "backToList": "Back to Report Progression",
-        "readOnly": "Read-only for now: publishing, stamping, View Details and View Report will be connected in later updates.",
+        "readOnly": "Publishing, stamping and View Report will be connected in later updates. Use View Details to enter a student's marks, comments and attendance.",
         "armFilter": "Class / arm"
       },
       "title": "Report Progression",
@@ -4349,6 +4349,16 @@
         },
         "toast": {
           "saved": "Report saved"
+        },
+        "live": {
+          "british": "Student-wise entry for British (Academic Report) classes isn't available here yet.",
+          "entryClosed": "Mark entry is closed for this exam, so the marks are read-only. Comments and attendance can still be saved.",
+          "failedTitle": "{count, plural, one {# change wasn't saved} other {# changes weren't saved}}. They're still on screen, so you can try again:",
+          "failedItem": "{item}: {reason}",
+          "savedItems": "Saved: {items}",
+          "partialToast": "{count, plural, one {# change wasn't saved} other {# changes weren't saved}}",
+          "remarksError": "The comments couldn't be loaded.",
+          "detailError": "The report progression couldn't be loaded."
         }
       }
     }
