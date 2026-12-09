@@ -4252,6 +4252,10 @@
           "psychomotor": "No psychomotor skills are listed for this class's school type. Add them in Setup › Psychomotor Skills.",
           "affective": "No affective traits are listed for this class's school type. Add them in Setup › Affective Domain."
         },
+        "legacy": {
+          "psychomotor": "This student also has an older whole-domain psychomotor rating that isn't tied to a skill. Until a skill below is rated, progression counts it as every skill rated.",
+          "affective": "This student also has an older whole-domain affective rating that isn't tied to a trait. Until a trait below is rated, progression counts it as every trait rated."
+        },
         "hint": "Pick one grade per row. Pick it again to clear it.",
         "aria": {
           "rate": "Rate {item}: {level}"

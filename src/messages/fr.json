@@ -4260,6 +4260,10 @@
           "psychomotor": "Aucune compétence psychomotrice n'est listée pour le type d'école de cette classe. Ajoutez-les dans Configuration › Compétences psychomotrices.",
           "affective": "Aucun trait affectif n'est listé pour le type d'école de cette classe. Ajoutez-les dans Configuration › Domaine affectif."
         },
+        "legacy": {
+          "psychomotor": "Cet élève a aussi une ancienne évaluation psychomotrice globale, non liée à une compétence. Tant qu'aucune compétence ci-dessous n'est évaluée, la progression la compte comme toutes les compétences évaluées.",
+          "affective": "Cet élève a aussi une ancienne évaluation affective globale, non liée à un trait. Tant qu'aucun trait ci-dessous n'est évalué, la progression la compte comme tous les traits évalués."
+        },
         "hint": "Choisissez une note par ligne. Choisissez-la à nouveau pour l'effacer.",
         "aria": {
           "rate": "Évaluer {item} : {level}"

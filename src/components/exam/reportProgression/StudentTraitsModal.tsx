@@ -13,11 +13,14 @@ import { reportQueryKeys } from "@/lib/exam/report/reportPayload";
 import { invalidateReportProgression } from "@/lib/exam/reportProgression/reportProgressionApi";
 import {
   getStudentTraitEntry,
-  saveStudentTraitEntry,
+  saveStudentTraits,
   studentTraitsQueryKey,
+  type LiveTraitContext,
   type StudentTraitEntry,
   type StudentTraitKind,
+  type TraitSaveOutcome,
 } from "@/lib/exam/reportProgression/studentTraitsApi";
+import type { CrudResult } from "@/lib/setup/crudTypes";
 import { failureMessage, Notice } from "@/components/exam/examEntryShared";
 import { StudentAvatar } from "@/components/exam/reportProgression/progressionShared";
 
@@ -32,19 +35,24 @@ function ratingsOf(entry: StudentTraitEntry): Ratings {
  * Report Progression › student entry: rate one student's Psychomotor
  * Skills or Affective Domain (Figma 2499:352523 / 2499:352196). Rows = the
  * class's School Type master list; columns = the General Progress Grade
- * scale; one level per row (radio — the Figma draws boxes). Saved as the
- * student's term trait_assessment (only the changed rows are sent).
+ * scale; one level per row (radio — the Figma draws boxes). Only the
+ * changed rows are sent. Live (EXAM_LIVE.rpTraits) the entry is composed
+ * from three reads and saved one skill per PUT, so a save can partly fail:
+ * the failed rows stay changed on screen (with the reason) for a retry.
  */
 export function StudentTraitsModal({
   kind,
   studentId,
   termId,
+  live,
   onClose,
 }: {
   /** null = closed. */
   kind: StudentTraitKind | null;
   studentId: string;
   termId: string;
+  /** The live entry's School Type + header (required when rpTraits is live). */
+  live?: LiveTraitContext;
   onClose: () => void;
 }) {
   const t = useTranslations();
@@ -60,7 +68,7 @@ export function StudentTraitsModal({
 
   const query = useQuery({
     queryKey: studentTraitsQueryKey(studentId, termId, shownKind),
-    queryFn: () => getStudentTraitEntry(studentId, termId, shownKind).then(throwIfTransient),
+    queryFn: () => getStudentTraitEntry(studentId, termId, shownKind, live).then(throwIfTransient),
     enabled: isOpen && !!studentId && !!termId,
     // A focus refetch would reset the draft mid-edit.
     refetchOnWindowFocus: false,
@@ -70,34 +78,60 @@ export function StudentTraitsModal({
   const [draft, setDraft] = useState<Ratings>({});
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** The rows of the last save that failed (label + reason), and their values kept for a retry. */
+  const [failed, setFailed] = useState<Array<{ key: string; label: string; reason: string }>>([]);
+  const [retry, setRetry] = useState<Ratings>({});
 
-  // A fresh draft each time the modal opens on (re)loaded data.
+  // A fresh draft each time the modal opens on (re)loaded data — keeping any rows whose save failed.
   useEffect(() => {
-    if (isOpen) setDraft(baseline);
-    else setSaveError(null);
-  }, [isOpen, baseline]);
+    if (isOpen) setDraft({ ...baseline, ...retry });
+    else {
+      setSaveError(null);
+      setFailed([]);
+      setRetry({});
+    }
+  }, [isOpen, baseline, retry]);
 
   const changed = entry ? entry.items.filter((item) => (draft[item.key] ?? null) !== (baseline[item.key] ?? null)).map((item) => item.key) : [];
   const dirty = changed.length > 0;
   const editable = !!entry?.editable;
 
+  const reasonOf = (result: CrudResult<unknown>) => failureMessage(result, t) ?? t("setup.crudScreen.errors.saveFailed");
   const mutation = useMutation({
-    mutationFn: () =>
-      saveStudentTraitEntry(studentId, { term_id: termId, kind: shownKind, ratings: Object.fromEntries(changed.map((key) => [key, draft[key] ?? null])) }),
-    onSuccess: (result) => {
-      if (!result.ok) {
-        setSaveError(failureMessage(result, t));
+    mutationFn: (sent: Ratings): Promise<{ sent: Ratings; outcome: TraitSaveOutcome }> =>
+      saveStudentTraits(studentId, termId, shownKind, sent).then((outcome) => ({ sent, outcome })),
+    onSuccess: ({ sent, outcome }) => {
+      const key = studentTraitsQueryKey(studentId, termId, shownKind);
+      if (outcome.entry) {
+        const fresh: CrudResult<StudentTraitEntry> = { ok: true, data: outcome.entry };
+        queryClient.setQueryData<CrudResult<StudentTraitEntry>>(key, fresh);
+      } else if (outcome.saved.length > 0) {
+        // Live answers per row: apply what saved to the cached entry now (the refetch below confirms it).
+        const savedKeys = new Set(outcome.saved);
+        queryClient.setQueryData<CrudResult<StudentTraitEntry>>(key, (current) =>
+          current?.ok
+            ? { ok: true, data: { ...current.data, items: current.data.items.map((item) => (savedKeys.has(item.key) ? { ...item, progress_grade_id: sent[item.key] ?? null } : item)) } }
+            : current,
+        );
+      }
+      if (outcome.saved.length > 0) {
+        // Completeness (student + class bars), the report payload and the Results traits status all read these ratings.
+        invalidateReportProgression(queryClient);
+        void queryClient.invalidateQueries({ queryKey: reportQueryKeys.all });
+        void queryClient.invalidateQueries({ queryKey: resultsQueryKeys.all });
+      }
+      if (outcome.failed.length === 0) {
+        setRetry({});
+        showToast(k(`saved.${shownKind}`));
+        onClose();
         return;
       }
-      queryClient.setQueryData(studentTraitsQueryKey(studentId, termId, shownKind), result);
-      // Completeness (student + class bars), the report payload and the Results traits status all read these ratings.
-      invalidateReportProgression(queryClient);
-      void queryClient.invalidateQueries({ queryKey: reportQueryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: resultsQueryKeys.all });
-      showToast(k(`saved.${shownKind}`));
-      onClose();
+      const labelOf = (itemKey: string) => entry?.items.find((item) => item.key === itemKey)?.label ?? itemKey;
+      setFailed(outcome.failed.map((item) => ({ key: item.key, label: labelOf(item.key), reason: reasonOf(item.result) })));
+      setRetry(Object.fromEntries(outcome.failed.map((item) => [item.key, sent[item.key] ?? null])));
+      showToast(t("exam.reportProgression.entry.live.partialToast", { count: outcome.failed.length }), "error");
     },
-    onError: () => setSaveError(t("setup.dataTable.errors.loadFailed")),
+    onError: () => setSaveError(t("setup.crudScreen.errors.saveFailed")),
   });
 
   const requestClose = () => {
@@ -110,6 +144,8 @@ export function StudentTraitsModal({
 
   const loadError = query.data && !query.data.ok ? failureMessage(query.data, t) : query.isError ? t("setup.dataTable.errors.loadFailed") : null;
   const rated = entry ? entry.items.filter((item) => !!draft[item.key]).length : 0;
+  /** Something to rate: skills listed and a scale to rate them on. */
+  const ready = !!entry && entry.items.length > 0 && entry.rating_scale.length > 0;
 
   return (
     <>
@@ -122,13 +158,14 @@ export function StudentTraitsModal({
         size="2xl"
         footer={
           <>
-            <span className="text-xs text-text-muted">{entry ? k("ratedCount", { rated, total: entry.items.length }) : ""}</span>
-            {editable ? (
+            <span className="text-xs text-text-muted">{ready && entry ? k("ratedCount", { rated, total: entry.items.length }) : ""}</span>
+            {editable && ready ? (
               <Button
                 type="button"
                 onClick={() => {
                   setSaveError(null);
-                  mutation.mutate();
+                  setFailed([]);
+                  mutation.mutate(Object.fromEntries(changed.map((itemKey) => [itemKey, draft[itemKey] ?? null])));
                 }}
                 disabled={!dirty || mutation.isPending}
                 className="h-10 px-5 text-sm"
@@ -151,6 +188,16 @@ export function StudentTraitsModal({
           ) : null}
 
           {saveError ? <Notice tone="error">{saveError}</Notice> : null}
+          {failed.length > 0 ? (
+            <div role="alert" className="flex flex-col gap-1 rounded-md border border-error px-4 py-3 text-sm">
+              <p className="font-medium text-error">{t("exam.reportProgression.entry.live.failedTitle", { count: failed.length })}</p>
+              <ul className="list-disc pl-5 text-text-primary">
+                {failed.map((item) => (
+                  <li key={item.key}>{t("exam.reportProgression.entry.live.failedItem", { item: item.label, reason: item.reason })}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {loadError ? <Notice tone="error">{loadError}</Notice> : null}
           {query.isLoading ? <p className="text-sm text-text-muted">{k("loading")}</p> : null}
 
@@ -158,7 +205,9 @@ export function StudentTraitsModal({
           {entry && entry.rating_scale.length === 0 ? <Notice tone="warning">{k("noScale")}</Notice> : null}
           {entry && entry.items.length === 0 ? <Notice tone="warning">{k(`noItems.${shownKind}`)}</Notice> : null}
 
-          {entry && entry.items.length > 0 && entry.rating_scale.length > 0 ? (
+          {entry?.legacy_rating ? <Notice>{k(`legacy.${shownKind}`)}</Notice> : null}
+
+          {ready && entry ? (
             <div className="overflow-x-auto rounded-xl border border-border">
               <table className="w-full min-w-[640px] border-collapse text-sm">
                 <thead>
@@ -170,9 +219,9 @@ export function StudentTraitsModal({
                       {k(`columns.item.${shownKind}`)}
                     </th>
                     {entry.rating_scale.map((level) => (
-                      <th key={level.id} scope="col" title={level.label} className="w-14 px-2 py-3 text-center font-medium">
+                      <th key={level.id} scope="col" title={level.label} className="min-w-14 px-2 py-3 text-center font-medium">
                         {level.value}
-                        <span className="sr-only"> — {level.label}</span>
+                        {level.label !== level.value ? <span className="sr-only"> — {level.label}</span> : null}
                       </th>
                     ))}
                   </tr>
@@ -197,7 +246,7 @@ export function StudentTraitsModal({
                               // onClick (not onChange) so re-picking the chosen level clears it.
                               onClick={() => pick(item.key, level.id)}
                               onChange={() => undefined}
-                              aria-label={k("aria.rate", { item: item.label, level: `${level.value} — ${level.label}` })}
+                              aria-label={k("aria.rate", { item: item.label, level: level.label !== level.value ? `${level.value} — ${level.label}` : level.value })}
                               className="h-4 w-4 cursor-pointer accent-accent disabled:cursor-not-allowed"
                             />
                           </td>
@@ -209,7 +258,7 @@ export function StudentTraitsModal({
               </table>
             </div>
           ) : null}
-          {entry && editable && entry.items.length > 0 ? <p className="text-xs text-text-muted">{k("hint")}</p> : null}
+          {editable && ready ? <p className="text-xs text-text-muted">{k("hint")}</p> : null}
         </div>
       </WideModal>
 

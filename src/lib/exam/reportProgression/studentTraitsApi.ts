@@ -1,56 +1,65 @@
 import type { CrudResult } from "@/lib/setup/crudTypes";
-import { examSender } from "@/lib/exam/examApi";
-import type { TraitMasterKind } from "@/lib/setup/assessmentConfiguration/traitMastersApi";
+import { examSender, examUsesMock, walkLive } from "@/lib/exam/examApi";
+import { TRAIT_MASTER_ENDPOINTS, type TraitMasterKind } from "@/lib/setup/assessmentConfiguration/traitMastersApi";
 
 /** Psychomotor / Affective — its own domain, EXAM_LIVE.rpTraits. */
 const examSend = examSender("rpTraits");
 
 /**
- * REPORT PROGRESSION — Stage 3: Psychomotor Skill / Affective Domain
- * ratings, student-wise (Figma 2499:352523 / 2499:352196). One modal per
- * kind on the student entry (View Details), General classes, EXAM point
- * only. Same transport as Exam; EXAM_LIVE.rpTraits flips it.
+ * REPORT PROGRESSION — Psychomotor Skill / Affective Domain ratings,
+ * student-wise (Figma 2499:352523 / 2499:352196). One modal per kind on the
+ * student entry (View Details), GENERAL classes, EXAM point only. British
+ * comment grades (domain form_tutor / house) are NOT wired here.
  *
- * Storage: the student's trait_assessment for the term (the same record
- * the Results traits panel and the report payload read): ratings keyed by
- * trait key -> progress_grade_id. A seeded master item keeps its trait key
- * (`<key>@<school type>` -> key); an item added in Setup is rated by its id.
+ * The modal reads one StudentTraitEntry (below): the skills to rate, the
+ * General Progress Grade scale (the columns) and the student's saved
+ * ratings. Where it comes from depends on EXAM_LIVE.rpTraits:
  *
- * PROPOSED REST contract (names are proposals — reconcile with Muntajir):
+ * LIVE — deployed backend (src/modules/trait-assessments, psychomotor-skills,
+ * affective-traits, progress-grades; read via gh at main 5e5bd0a,
+ * 2026-12-09). The backend has no composed read: GET /traits returns only
+ * the saved rows, so the entry is COMPOSED CLIENT-SIDE from three reads:
+ *   GET erp/psychomotor-skills | erp/affective-traits?school_type_id=
+ *     paged { items, total, page, limit ≤ 200, has_more } — walked.
+ *     item { id, name, school_type_id (null = every School Type),
+ *            display_order, is_active, description, rating_scale_id, … }
+ *     The filter returns the type's skills AND the null-type ones; we keep
+ *     active ones of the class's type (or null), ordered display_order, name.
+ *   GET erp/progress-grades?scale_kind=general   (paged, walked)
+ *     item { id, name, value (integer RANK — sort key only, not a label),
+ *            scale_kind, hide_in_report, descriptors: [{ domain, text }] }
+ *     Columns show the NAME, ordered by value ascending. Hidden-on-report
+ *     levels still count for entry.
+ *   GET erp/traits?student_id&term_id (class term)&scope=student&domain=<kind>
+ *     -> { items: [{ domain, skill_id, progress_grade_id, rating_code,
+ *          comment, … }] }   joined on skill_id. A row with no skill_id is
+ *     a legacy whole-domain rating: not mapped to skills, flagged instead
+ *     (until a skill is rated, the backend counts it as every skill rated).
+ *     A saved progress_grade_id that isn't on the scale reads as unrated.
+ * WRITE: ONE skill per call —
+ *   PUT erp/traits?student_id&term_id&scope=student&domain=<kind>&skill_id
+ *     body { progress_grade_id | null }  -> the saved row.
+ *   Each changed skill reports its own outcome (a save can partly fail).
+ *   No frontend gate: the API answers 403 FORBIDDEN unless the caller is an
+ *   admin, has examinations.manage, or is the arm's class teacher; 422 when
+ *   the skill doesn't apply to the class's School Type; 404
+ *   PROGRESS_GRADE_NOT_FOUND / PSYCHOMOTOR_SKILL_NOT_FOUND / …
  *
- *   GET /api/v1/erp/report-progression/students/:student_id/traits?term_id=&kind=psychomotor|affective
- *     -> StudentTraitEntry (below).
- *     - items: the class's School Type master list for the kind (Setup ›
- *       Psychomotor Skills / Affective Domain), in sort_order, each with
- *       its saved rating (null = unrated; a rating whose level was
- *       deleted reads as null).
- *     - rating_scale: the GENERAL Progress Grade scale (Setup › Progress
- *       Grades), in its order — the columns. Never hardcoded.
- *     - editable (DEC-009, like the report-only header fields): the arm's
- *       directly-assigned class teacher (form tutor), or the
- *       exam.report_progression.traits credential (mock: admin). Other
- *       full-report roles (sectional head) see them read-only.
- *     403 OUT_OF_SCOPE / FORBIDDEN (a subject-only viewer never sees
- *     traits), 404 STUDENT_NOT_FOUND / TERM_NOT_FOUND /
- *     NOT_ENROLLED_FOR_TERM, 422 TRAITS_NOT_APPLICABLE (a British class),
- *     422 VALIDATION_ERROR (kind).
+ * MOCK (DEV_AUTH_BYPASS, or the flag off) — the mock-only composed route
+ * (reportProgressionMock.ts), which the mock student entry still uses:
+ *   GET erp/report-progression/students/:id/traits?term_id&kind -> StudentTraitEntry
+ *   PUT  same path, body { term_id, kind, ratings: { key: id | null } }
+ * It does not exist on the backend and is never called live.
  *
- *   PUT /api/v1/erp/report-progression/students/:student_id/traits
- *     body { term_id, kind, ratings: { <item key>: progress_grade_id | null } }
- *     -> StudentTraitEntry. Only the sent keys change (the other kind and
- *     unsent items are kept). 403 FORBIDDEN when not editable; 422 when a
- *     key isn't on the class's list for the kind or the id isn't a level
- *     of the General Progress Grades.
- *
- * Completeness: the ratings feed the Exam point's "traits" section
- * (reportProgressionApi.ts COMPLETENESS) — each listed item rated.
+ * Completeness: the ratings feed the Exam point's "traits" section.
  */
 
 export type StudentTraitKind = TraitMasterKind;
 
+/** key: the skill id (live) / the mock's trait key. */
 export type TraitRatingItem = { key: string; label: string; progress_grade_id: string | null };
 
-/** A General Progress Grade level: value = the column heading (5, 4…, W, NI), label = its name. */
+/** A General Progress Grade level: value = the column heading, label = its full name. */
 export type TraitScaleLevel = { id: string; value: string; label: string };
 
 export type StudentTraitEntry = {
@@ -63,12 +72,24 @@ export type StudentTraitEntry = {
   rating_scale: TraitScaleLevel[];
   editable: boolean;
   updated_at: string | null;
+  /** Live: a whole-domain rating (no skill) exists for this student and term (the mock never has one). */
+  legacy_rating?: boolean;
 };
 
-export type SaveStudentTraitsInput = {
-  term_id: string;
-  kind: StudentTraitKind;
-  ratings: Record<string, string | null>;
+/** What the live entry knows that the composed read needs (the class's School Type + the header). */
+export type LiveTraitContext = {
+  schoolTypeId: string | null;
+  studentName: string;
+  className: string;
+  armName: string;
+};
+
+/** The outcome of one save: which keys saved, which failed (and why). */
+export type TraitSaveOutcome = {
+  saved: string[];
+  failed: Array<{ key: string; result: CrudResult<unknown> }>;
+  /** The mock answers the whole entry; live answers per row (null — refetch). */
+  entry: StudentTraitEntry | null;
 };
 
 /** rpTraits' own key namespace. */
@@ -84,6 +105,15 @@ function rec(value: unknown): Record<string, unknown> {
 function text(value: unknown): string {
   return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
 }
+
+function num(value: unknown): number {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  return Number.isFinite(n) ? n : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Mock
+// ---------------------------------------------------------------------------
 
 function entryFromWire(value: unknown): StudentTraitEntry | null {
   const r = rec(value);
@@ -107,14 +137,148 @@ function entryFromWire(value: unknown): StudentTraitEntry | null {
     })),
     editable: r.editable === true,
     updated_at: typeof r.updated_at === "string" ? r.updated_at : null,
+    legacy_rating: false,
   };
 }
 
-export function getStudentTraitEntry(studentId: string, termId: string, kind: StudentTraitKind): Promise<CrudResult<StudentTraitEntry>> {
+// ---------------------------------------------------------------------------
+// Live readers
+// ---------------------------------------------------------------------------
+
+type LiveSkill = { id: string; name: string; school_type_id: string | null; display_order: number; is_active: boolean };
+type LiveLevel = { id: string; name: string; value: number };
+type LiveTraitRow = { skill_id: string | null; progress_grade_id: string | null; rating_code: string | null };
+
+function skillFromWire(value: unknown): LiveSkill {
+  const r = rec(value);
+  return {
+    id: text(r.id),
+    name: text(r.name),
+    school_type_id: typeof r.school_type_id === "string" && r.school_type_id ? r.school_type_id : null,
+    display_order: num(r.display_order),
+    is_active: r.is_active !== false,
+  };
+}
+
+function levelFromWire(value: unknown): LiveLevel {
+  const r = rec(value);
+  return { id: text(r.id), name: text(r.name), value: num(r.value) };
+}
+
+function traitRowFromWire(value: unknown): LiveTraitRow {
+  const r = rec(value);
+  return {
+    skill_id: typeof r.skill_id === "string" && r.skill_id ? r.skill_id : null,
+    progress_grade_id: typeof r.progress_grade_id === "string" && r.progress_grade_id ? r.progress_grade_id : null,
+    rating_code: typeof r.rating_code === "string" && r.rating_code ? r.rating_code : null,
+  };
+}
+
+/** The class's skills for a kind: active, its School Type's or every type's (null), display_order then name. */
+export async function listLiveTraitSkills(kind: StudentTraitKind, schoolTypeId: string | null): Promise<CrudResult<LiveSkill[]>> {
+  const query = schoolTypeId ? `?${new URLSearchParams({ school_type_id: schoolTypeId })}` : "";
+  const result = await walkLive("rpTraits", `${TRAIT_MASTER_ENDPOINTS[kind]}${query}`, skillFromWire);
+  if (!result.ok) return result;
+  const skills = result.data
+    .filter((skill) => skill.id && skill.is_active && (skill.school_type_id === null || skill.school_type_id === schoolTypeId))
+    .sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+  return { ok: true, data: skills };
+}
+
+/** The General Progress Grade scale, by value (rank) ascending. */
+export async function listLiveGeneralScale(): Promise<CrudResult<LiveLevel[]>> {
+  const result = await walkLive("rpTraits", `erp/progress-grades?${new URLSearchParams({ scale_kind: "general" })}`, levelFromWire);
+  if (!result.ok) return result;
+  const levels = result.data
+    .filter((level) => level.id)
+    .sort((a, b) => a.value - b.value || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+  return { ok: true, data: levels };
+}
+
+function traitsPath(studentId: string, termId: string, kind: StudentTraitKind, skillId?: string): string {
+  const query = new URLSearchParams({ student_id: studentId, term_id: termId, scope: "student", domain: kind });
+  if (skillId) query.set("skill_id", skillId);
+  return `erp/traits?${query}`;
+}
+
+function getLiveTraitRows(studentId: string, termId: string, kind: StudentTraitKind): Promise<CrudResult<LiveTraitRow[]>> {
+  return examSend("GET", traitsPath(studentId, termId, kind), undefined, (data) => {
+    const items = rec(data).items;
+    return Array.isArray(items) ? items.map(traitRowFromWire) : null;
+  });
+}
+
+async function getLiveEntry(studentId: string, termId: string, kind: StudentTraitKind, context: LiveTraitContext): Promise<CrudResult<StudentTraitEntry>> {
+  const [skills, scale, rows] = await Promise.all([
+    listLiveTraitSkills(kind, context.schoolTypeId),
+    listLiveGeneralScale(),
+    getLiveTraitRows(studentId, termId, kind),
+  ]);
+  if (!skills.ok) return skills;
+  if (!scale.ok) return scale;
+  if (!rows.ok) return rows;
+  const levelIds = new Set(scale.data.map((level) => level.id));
+  const ratingBySkill = new Map<string, string>();
+  let legacy = false;
+  for (const row of rows.data) {
+    if (row.skill_id) {
+      if (row.progress_grade_id && levelIds.has(row.progress_grade_id)) ratingBySkill.set(row.skill_id, row.progress_grade_id);
+    } else if (row.progress_grade_id || row.rating_code) {
+      legacy = true;
+    }
+  }
+  return {
+    ok: true,
+    data: {
+      student: { id: studentId, name: context.studentName, photo_url: null },
+      class_name: context.className,
+      arm_name: context.armName,
+      term_id: termId,
+      kind,
+      items: skills.data.map((skill) => ({ key: skill.id, label: skill.name, progress_grade_id: ratingBySkill.get(skill.id) ?? null })),
+      // The name is the label; value is only the sort rank.
+      rating_scale: scale.data.map((level) => ({ id: level.id, value: level.name, label: level.name })),
+      // No frontend gate — the API's 403 says no.
+      editable: true,
+      updated_at: null,
+      legacy_rating: legacy,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/** Whether rpTraits talks to the deployed backend. */
+export function studentTraitsLive(): boolean {
+  return !examUsesMock("rpTraits");
+}
+
+/** The modal's entry. Live needs the context (School Type + header); without it a live read fails. */
+export function getStudentTraitEntry(studentId: string, termId: string, kind: StudentTraitKind, context?: LiveTraitContext): Promise<CrudResult<StudentTraitEntry>> {
+  if (studentTraitsLive()) {
+    return context ? getLiveEntry(studentId, termId, kind, context) : Promise.resolve({ ok: false, kind: "server" });
+  }
   const query = new URLSearchParams({ term_id: termId, kind });
   return examSend("GET", `erp/report-progression/students/${encodeURIComponent(studentId)}/traits?${query}`, undefined, entryFromWire);
 }
 
-export function saveStudentTraitEntry(studentId: string, input: SaveStudentTraitsInput): Promise<CrudResult<StudentTraitEntry>> {
-  return examSend("PUT", `erp/report-progression/students/${encodeURIComponent(studentId)}/traits`, input, entryFromWire);
+/**
+ * Save the changed ratings (key -> progress_grade_id | null). Live: one PUT
+ * per skill, in order, each with its own outcome. Mock: one PUT for all.
+ */
+export async function saveStudentTraits(studentId: string, termId: string, kind: StudentTraitKind, ratings: Record<string, string | null>): Promise<TraitSaveOutcome> {
+  const keys = Object.keys(ratings);
+  if (!studentTraitsLive()) {
+    const result = await examSend("PUT", `erp/report-progression/students/${encodeURIComponent(studentId)}/traits`, { term_id: termId, kind, ratings }, entryFromWire);
+    return result.ok ? { saved: keys, failed: [], entry: result.data } : { saved: [], failed: keys.map((key) => ({ key, result })), entry: null };
+  }
+  const outcome: TraitSaveOutcome = { saved: [], failed: [], entry: null };
+  for (const key of keys) {
+    const result = await examSend("PUT", traitsPath(studentId, termId, kind, key), { progress_grade_id: ratings[key] ?? null }, (data) => rec(data));
+    if (result.ok) outcome.saved.push(key);
+    else outcome.failed.push({ key, result });
+  }
+  return outcome;
 }

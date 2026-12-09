@@ -201,8 +201,14 @@ export const EXAM_LIVE = {
    * reportProgression/liveStudentEntryApi.ts.
    */
   rpStudentEntry: true,
-  /** Psychomotor / Affective ratings (and British comment grades) on the entry. */
-  rpTraits: false,
+  /**
+   * Psychomotor / Affective ratings on the live View Details (live
+   * 2026-12-09, GENERAL Exam point only). Composed client-side from the
+   * skill masters + General Progress Grades + GET erp/traits; one PUT per
+   * skill. Contract: reportProgression/studentTraitsApi.ts "LIVE". British
+   * comment grades (domain form_tutor / house) are NOT wired.
+   */
+  rpTraits: true,
   /** Publish / Unpublish / Stamp, report-card generation and View PDF. */
   rpPublish: false,
   /** The inline View Report viewer opened from Report Progression. */
