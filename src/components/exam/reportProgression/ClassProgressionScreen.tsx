@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useFormatter, useTranslations } from "next-intl";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
+import { isDevBypassUnavailable, throwIfTransient, type CrudResult } from "@/lib/setup/crudTypes";
 import { NAV_PERMISSIONS } from "@/lib/auth/navPermissions";
 import { SelectField } from "@/components/ui/Select";
 import { ActionsMenu, type ActionsMenuItem } from "@/components/ui/ActionsMenu";
@@ -19,10 +19,15 @@ import { REPORT_PROGRESSION_HREF, reportProgressionClassHref } from "@/component
 import {
   filterByPublishStatus,
   getArmProgression,
+  getFileDownloadUrl,
   getClassProgression,
   invalidateReportProgression,
   liveProgressionQueryKeys,
+  livePdfFileId,
+  publishAllLive,
   rpProgressLive,
+  rpPublishLive,
+  runLiveProgressionAction,
   isProgressionPoint,
   isPublishStatusFilter,
   PUBLISH_STATUS_FILTERS,
@@ -30,6 +35,8 @@ import {
   reportProgressionQueryKeys,
   runProgressionAction,
   variantOfPoint,
+  type LiveActionOutcome,
+  type PublishAllOutcome,
   type ProgressionAction,
   type ProgressionActivity,
   type ProgressionPoint,
@@ -43,7 +50,18 @@ const TD = "px-3 py-3 align-middle";
 /** How many incomplete reports the publish warning lists before "+N more". */
 const WARNING_LIST_MAX = 8;
 
-type PendingPublish = { rows: ProgressionStudent[]; incomplete: ProgressionStudent[] };
+/** all = live Publish All with nothing ticked: the whole arm via publish-all. */
+type PendingPublish = { rows: ProgressionStudent[]; incomplete: ProgressionStudent[]; all: boolean };
+
+type ActionInput = { action: ProgressionAction; rows: ProgressionStudent[]; all: boolean };
+
+/** What one action came back with: the mock batch, a live per-student loop, or live publish-all. */
+type ActionRun =
+  | { kind: "mock"; result: CrudResult<ProgressionStudent[]> }
+  | { kind: "live"; outcome: LiveActionOutcome }
+  | { kind: "all"; result: CrudResult<PublishAllOutcome> };
+
+type ActionFailure = { student_id: string; name: string; reason: string };
 
 /**
  * Report Progression › one class (Figma 2499:355150): every student of the
@@ -59,6 +77,12 @@ type PendingPublish = { rows: ProgressionStudent[]; incomplete: ProgressionStude
  * filtered here. An action shows only when its own flag talks to the same
  * backend as the rows (rpPublish, rpStudentEntry, rpViewer, rpSend) — a
  * live row is never handed to a mock action.
+ *
+ * LIVE PUBLISH (EXAM_LIVE.rpPublish): per report card, one student at a
+ * time (generate first when a row has no card); Publish All with nothing
+ * ticked = publish-all for the arm. Failures are listed per student.
+ * View PDF opens the backend-rendered file (view_pdf) — never the
+ * on-screen viewer.
  */
 export function ClassProgressionScreen({ classId }: { classId: string }) {
   const t = useTranslations();
@@ -105,8 +129,17 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [report, setReport] = useState<{ student: { id: string; name: string } | null; open: boolean }>({ student: null, open: false });
   const [pendingPublish, setPendingPublish] = useState<PendingPublish | null>(null);
+  /** Live: the students the last action didn't go through for (kept until the next action / scope change). */
+  const [failures, setFailures] = useState<ActionFailure[]>([]);
+  /** Live: how far a per-student loop has got (null = publish-all, or nothing running). */
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [pdfOpening, setPdfOpening] = useState<string | null>(null);
+  const publishLive = live && rpPublishLive();
 
-  useEffect(() => setSelected(new Set()), [classId, armParam, term, point, status, actingAs]);
+  useEffect(() => {
+    setSelected(new Set());
+    setFailures([]);
+  }, [classId, armParam, term, point, status, actingAs]);
 
   const query = useQuery({
     queryKey: live ? liveProgressionQueryKeys.arm(year, armParam, term, point) : [...reportProgressionQueryKeys.classView(classId, term, point, status), actingAs],
@@ -128,20 +161,62 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     [items, needle],
   );
 
+  /** A failure's reason as the user reads it (the backend's own message when it sent one). */
+  const reasonOf = (result: CrudResult<unknown>) =>
+    !result.ok && (result.kind === "network" || (result.kind === "server" && !result.message))
+      ? k("toast.failed")
+      : !result.ok && result.kind === "conflict" && !result.message
+        ? k("live.noCard")
+        : (failureMessage(result, t) ?? k("toast.failed"));
+
   const mutation = useMutation({
-    mutationFn: ({ action, ids }: { action: ProgressionAction; ids: string[] }) =>
-      runProgressionAction(action, { term_id: termId, point, student_ids: ids }),
-    onSuccess: (result, { action, ids }) => {
-      if (!result.ok) {
-        showToast(failureMessage(result, t) ?? k("toast.failed"), "error");
+    mutationFn: async ({ action, rows: targets, all }: ActionInput): Promise<ActionRun> => {
+      if (!publishLive) {
+        return { kind: "mock", result: await runProgressionAction(action, { term_id: termId, point, student_ids: targets.map((row) => row.student_id) }) };
+      }
+      const scope = { class_arm_id: data?.arm?.class_arm_id ?? armParam, term_id: termId, point };
+      if (all) return { kind: "all", result: await publishAllLive(scope) };
+      setProgress({ done: 0, total: targets.length });
+      const outcome = await runLiveProgressionAction(action, targets, scope, (done) => setProgress({ done, total: targets.length }));
+      return { kind: "live", outcome };
+    },
+    onMutate: () => {
+      setFailures([]);
+      // Live runs render a PDF per student: close the confirm so the progress line shows.
+      if (publishLive) setPendingPublish(null);
+    },
+    onSuccess: (run, { action, rows: targets }) => {
+      if (run.kind === "mock") {
+        if (!run.result.ok) {
+          showToast(failureMessage(run.result, t) ?? k("toast.failed"), "error");
+          return;
+        }
+        showToast(k(`toast.${action}`, { count: targets.length }));
+        setSelected(new Set());
+        setPendingPublish(null);
+        invalidateReportProgression(queryClient);
         return;
       }
-      showToast(k(`toast.${action}`, { count: ids.length }));
-      setSelected(new Set());
-      setPendingPublish(null);
+      if (run.kind === "all") {
+        if (!run.result.ok) {
+          showToast(reasonOf(run.result), "error");
+          return;
+        }
+        const { published, already_published, errors } = run.result.data;
+        setFailures(errors.map((error) => ({ student_id: error.student_id, name: error.name, reason: error.message || k("toast.failed") })));
+        showToast(k("live.publishAllDone", { published, already: already_published }), errors.length > 0 ? "error" : "success");
+      } else {
+        const { done, failed } = run.outcome;
+        setFailures(failed.map((item) => ({ student_id: item.student_id, name: item.name, reason: reasonOf(item.result) })));
+        if (done.length > 0) showToast(k(`toast.${action}`, { count: done.length }));
+        if (failed.length > 0) showToast(k("live.partialToast", { count: failed.length }), "error");
+        // Keep the students that didn't go through ticked, so a retry is one click.
+        setSelected(new Set(failed.map((item) => item.student_id)));
+      }
       invalidateReportProgression(queryClient);
     },
     onError: () => showToast(k("toast.failed"), "error"),
+    onSettled: () => setProgress(null),
   });
 
   const backHref = live
@@ -163,8 +238,8 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     );
   }
 
-  const run = (action: ProgressionAction, targets: ProgressionStudent[]) => {
-    if (targets.length > 0) mutation.mutate({ action, ids: targets.map((row) => row.student_id) });
+  const run = (action: ProgressionAction, targets: ProgressionStudent[], all = false) => {
+    if (targets.length > 0) mutation.mutate({ action, rows: targets, all });
   };
 
   /** Bulk always confirms; a single complete report publishes straight away. */
@@ -172,14 +247,49 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     if (targets.length === 0) return;
     const incomplete = targets.filter((row) => row.progression_percent < 100);
     if (!bulk && incomplete.length === 0) run("publish", targets);
-    else setPendingPublish({ rows: targets, incomplete });
+    // Live, nothing ticked: Publish All = the arm's publish-all.
+    else setPendingPublish({ rows: targets, incomplete, all: publishLive && bulk && ticked.length === 0 });
   };
 
   const openReport = (row: ProgressionStudent) => setReport({ student: { id: row.student_id, name: row.student_name }, open: true });
+  /** Mock: the mock's pdf_url, else the on-screen report as the stand-in. */
   const viewPdf = (row: ProgressionStudent) => {
     const url = publishedPdfUrl(row);
     if (url) window.open(url, "_blank", "noopener,noreferrer");
     else openReport(row);
+  };
+  /**
+   * Live: the rendered file's signed URL. The tab opens inside the click
+   * (a window opened after the await would be popup-blocked), then goes to
+   * the URL. No on-screen fallback — a failure is reported as is.
+   */
+  const viewLivePdf = async (row: ProgressionStudent) => {
+    const fileId = livePdfFileId(row);
+    if (!fileId) return;
+    const tab = window.open("", "_blank");
+    setPdfOpening(row.student_id);
+    const result = await getFileDownloadUrl(fileId);
+    setPdfOpening(null);
+    if (!result.ok) {
+      tab?.close();
+      showToast(k("live.pdfFailed", { name: row.student_name, reason: reasonOf(result) }), "error");
+      return;
+    }
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = result.data;
+    } else {
+      window.open(result.data, "_blank", "noopener,noreferrer");
+    }
+  };
+  const pdfHandler = (row: ProgressionStudent): (() => void) | null => {
+    if (!publishWired) return null;
+    if (!publishLive) return () => viewPdf(row);
+    // view_pdf false (unpublished, or no rendered file) = no link at all.
+    if (!livePdfFileId(row)) return null;
+    return () => {
+      if (pdfOpening !== row.student_id) void viewLivePdf(row);
+    };
   };
 
   const visibleRows = rows.map(({ row }) => row);
@@ -297,7 +407,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
                     <ActivityCell activity={row.latest_activity} />
                   </td>
                   <td className={TD}>
-                    <TimeStampCell row={row} onViewPdf={publishWired ? () => viewPdf(row) : null} />
+                    <TimeStampCell row={row} onViewPdf={pdfHandler(row)} />
                   </td>
                   {hasRowActions ? (
                     <td className={`${TD} text-right`}>
@@ -432,6 +542,23 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         </div>
       </div>
 
+      {mutation.isPending && publishLive ? (
+        <div role="status" aria-live="polite">
+          <Notice>{progress ? k("live.progress", { done: progress.done, total: progress.total }) : k("live.progressAll")}</Notice>
+        </div>
+      ) : null}
+
+      {failures.length > 0 ? (
+        <div role="alert" className="flex flex-col gap-2 rounded-xl border border-error px-5 py-4 text-sm text-error">
+          <p className="font-medium">{k("live.failedTitle", { count: failures.length })}</p>
+          <ul className="flex list-disc flex-col gap-1 pl-5">
+            {failures.map((item) => (
+              <li key={item.student_id || item.name}>{k("live.failedItem", { name: item.name, reason: item.reason })}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <div className="flex min-w-0 flex-col gap-3">{body}</div>
 
       <ConfirmDialog
@@ -447,7 +574,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         confirmLabel={pendingPublish?.incomplete.length ? k("warning.publishAnyway") : k("warning.publish")}
         isConfirming={mutation.isPending}
         onCancel={() => setPendingPublish(null)}
-        onConfirm={() => pendingPublish && run("publish", pendingPublish.rows)}
+        onConfirm={() => pendingPublish && run("publish", pendingPublish.rows, pendingPublish.all)}
       >
         {shown.length > 0 ? (
           <ul className="flex max-h-64 flex-col gap-2 overflow-y-auto rounded-md border border-border p-3 text-sm">
@@ -508,7 +635,7 @@ function ActivityCell({ activity }: { activity: ProgressionActivity | null }) {
 }
 
 /** Published / Unpublished · Stamped · View PDF (published only), in that order. */
-/** onViewPdf null = View PDF not wired here (live rows while rpPublish is off). */
+/** onViewPdf null = no View PDF (not wired, or live with no viewable PDF: view_pdf false). */
 function TimeStampCell({ row, onViewPdf }: { row: ProgressionStudent; onViewPdf: (() => void) | null }) {
   const t = useTranslations("exam.reportProgression");
   const format = useFormatter();
