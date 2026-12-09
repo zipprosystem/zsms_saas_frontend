@@ -45,6 +45,8 @@ import { PointSelect, ProgressionBar, StudentAvatar, useCanSee, useMissingLabel 
 import { useStudentMarksEntry } from "@/components/exam/reportProgression/useStudentMarksEntry";
 import { AttendanceBox, CommentField } from "@/components/exam/reportProgression/reportFieldInputs";
 import { AnalyzeWithAiButton } from "@/components/exam/broadsheet/broadsheetShared";
+import { StudentTraitsModal } from "@/components/exam/reportProgression/StudentTraitsModal";
+import { studentTraitsLive, type StudentTraitKind } from "@/lib/exam/reportProgression/studentTraitsApi";
 
 /** One saved / failed item of the last save (a subject, a comment or attendance). */
 type SaveOutcome = { saved: string[]; failed: Array<{ label: string; reason: string }> };
@@ -67,10 +69,13 @@ function parsePresent(text: string, total: number): number {
  *     own outcome and the ones that failed stay on screen as unsaved;
  *   - comments: the template's General slots, one term-remark PUT each;
  *   - attendance: the present count, PUT erp/results/attendance (per term);
- *   - progression %: the backend's, display-only.
- * No frontend write gates: the API's 403 says no. Traits (rpTraits),
- * publish / stamp / PDF (rpPublish) and View Report (rpViewer) are not
- * shown here.
+ *   - progression %: the backend's, display-only;
+ *   - traits (EXAM_LIVE.rpTraits): Psychomotor / Affective buttons at the
+ *     EXAM point (General arms only — the whole screen is), each opening
+ *     StudentTraitsModal composed from the class's School Type skills, the
+ *     General Progress Grades and the saved /traits rows; one PUT per skill.
+ * No frontend write gates: the API's 403 says no. Publish / stamp / PDF
+ * (rpPublish) and View Report (rpViewer) are not shown here.
  * URL: ?year&arm&term (class term)&point&status&exam. Prev / Next and the
  * student search walk the arm's list (the arm view's query, status applied).
  */
@@ -175,6 +180,7 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
   const [presentDraft, setPresentDraft] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<SaveOutcome | null>(null);
   const [saving, setSaving] = useState(false);
+  const [traitsDialog, setTraitsDialog] = useState<StudentTraitKind | null>(null);
   useEffect(() => {
     setRemarkDraft({});
     setPresentDraft(null);
@@ -325,6 +331,8 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
   const studentName = live?.name || detail?.row.student_name || listRow?.student_name || "…";
   const seatNo = live?.seat_no || detail?.row.admission_no || listRow?.admission_no || "";
   const summary = marks.summary?.mode === "component_based" ? marks.summary : null;
+  // Traits: General (the British case returned above), the Exam point with its exam, and rpTraits live.
+  const traitsApply = studentTraitsLive() && point === "exam" && !!exam;
 
   // --- Marks body ------------------------------------------------------------------------------
   let table: ReactNode;
@@ -431,20 +439,32 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
 
       {/* Student card: identity · marks summary · progression (backend %, display-only) */}
       <div className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 sm:p-5">
-        <div className="flex min-w-0 items-center gap-4">
-          <StudentAvatar name={studentName} photoUrl={null} />
-          <div className="flex min-w-0 flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="truncate text-lg font-semibold text-text-primary">{studentName}</h2>
-              <span className="rounded-md bg-category-amber-tint px-2 py-0.5 text-xs font-medium text-text-primary">{k("classArm", { class: arm.class_name, arm: arm.arm_name })}</span>
-              {seatNo ? <span className="text-xs text-text-muted">{seatNo}</span> : null}
-            </div>
-            <div className="grid grid-cols-2 gap-x-8 gap-y-2 sm:grid-cols-3">
-              <InfoItem label={k("summary.passMarks")} value={k("summary.marksValue", { marks: summary ? summary.passMark : "—" })} />
-              <InfoItem label={k("summary.totalMarks")} value={k("summary.marksValue", { marks: summary ? summary.outOf : "—" })} />
-              <InfoItem label={k("summary.subjects")} value={summary ? k("summary.subjectsValue", { count: summary.subjects, done: summary.completed }) : "—"} />
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-4">
+            <StudentAvatar name={studentName} photoUrl={null} />
+            <div className="flex min-w-0 flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-lg font-semibold text-text-primary">{studentName}</h2>
+                <span className="rounded-md bg-category-amber-tint px-2 py-0.5 text-xs font-medium text-text-primary">{k("classArm", { class: arm.class_name, arm: arm.arm_name })}</span>
+                {seatNo ? <span className="text-xs text-text-muted">{seatNo}</span> : null}
+              </div>
+              <div className="grid grid-cols-2 gap-x-8 gap-y-2 sm:grid-cols-3">
+                <InfoItem label={k("summary.passMarks")} value={k("summary.marksValue", { marks: summary ? summary.passMark : "—" })} />
+                <InfoItem label={k("summary.totalMarks")} value={k("summary.marksValue", { marks: summary ? summary.outOf : "—" })} />
+                <InfoItem label={k("summary.subjects")} value={summary ? k("summary.subjectsValue", { count: summary.subjects, done: summary.completed }) : "—"} />
+              </div>
             </div>
           </div>
+          {traitsApply ? (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button type="button" onClick={() => setTraitsDialog("psychomotor")} className="h-10 bg-text-primary px-4 text-sm text-surface hover:opacity-90">
+                {k("traits.psychomotor")}
+              </Button>
+              <Button type="button" onClick={() => setTraitsDialog("affective")} className="h-10 bg-text-primary px-4 text-sm text-surface hover:opacity-90">
+                {k("traits.affective")}
+              </Button>
+            </div>
+          ) : null}
         </div>
         <div className="flex flex-col gap-1.5 border-t border-border pt-3">
           <span className="text-xs text-text-muted">{k("summary.progression")}</span>
@@ -516,6 +536,15 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
             </Button>
           </div>
         </div>
+      ) : null}
+      {traitsApply ? (
+        <StudentTraitsModal
+          kind={traitsDialog}
+          studentId={studentId}
+          termId={termId}
+          live={{ schoolTypeId, studentName, className: arm.class_name, armName: arm.arm_name }}
+          onClose={() => setTraitsDialog(null)}
+        />
       ) : null}
       {dialog}
     </div>
