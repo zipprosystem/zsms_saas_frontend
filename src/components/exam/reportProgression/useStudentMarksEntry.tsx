@@ -25,7 +25,12 @@ function asSubjectRow<T extends Pick<SubjectMarkRow, "student_id" | "student_nam
 }
 
 export type StudentMarksSummary =
-  /** passMark = the passing THRESHOLD on the total (default half of outOf — no pass-mark setting exists yet), not the marks obtained. */
+  /**
+   * outOf = the PER-SUBJECT max for the selected point (the same figure as the
+   * grid's "/ N" total header): one structure per sheet, so every subject
+   * shares it. passMark = the passing THRESHOLD on that per-subject total
+   * (half of outOf — no pass-mark setting exists yet), not the marks obtained.
+   */
   | { mode: "component_based"; passMark: number; outOf: number; completed: number; subjects: number }
   | { mode: "grade_based"; attained: number; completed: number; subjects: number };
 
@@ -120,7 +125,8 @@ export function useStudentMarksEntry(sheet: StudentMarksSheet | null, structures
 
   const summary: StudentMarksSummary | null = scoreSheet
     ? (() => {
-        const outOf = shownTotal(groups, {}).outOf * scoreRows.length;
+        // Per subject, not summed across subjects: every row shares the sheet's one structure (same groups as the grid's "/ N").
+        const outOf = shownTotal(groups, {}).outOf;
         return {
           mode: "component_based",
           passMark: Math.round((outOf / 2) * 100) / 100,
