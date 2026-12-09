@@ -4005,7 +4005,15 @@
         "chooseArm": "Ouvrez une section depuis la progression des bulletins pour voir ses élèves.",
         "backToList": "Retour à la progression des bulletins",
         "readOnly": "La publication, le tampon et Voir le bulletin seront connectés dans de prochaines mises à jour. Utilisez Voir les détails pour saisir les notes, appréciations et l'assiduité d'un élève.",
-        "armFilter": "Classe / section"
+        "armFilter": "Classe / section",
+        "progress": "Traitement des bulletins : {done} sur {total}. Le PDF de chaque bulletin est généré au fur et à mesure, cela peut prendre un moment.",
+        "progressAll": "Publication de tous les bulletins de cette section. Chaque PDF est généré au fur et à mesure, cela peut prendre un certain temps.",
+        "failedTitle": "{count, plural, one {# bulletin n'a pas abouti} other {# bulletins n'ont pas abouti}} :",
+        "failedItem": "{name} : {reason}",
+        "partialToast": "{count, plural, one {# bulletin n'a pas abouti} other {# bulletins n'ont pas abouti}}",
+        "publishAllDone": "{published, plural, one {# bulletin publié} other {# bulletins publiés}}{already, plural, =0 {} other {, # déjà publié(s)}}",
+        "noCard": "Aucun bulletin n'a encore été généré pour cet élève.",
+        "pdfFailed": "Le PDF de {name} n'a pas pu être ouvert : {reason}"
       },
       "title": "Progression des bulletins",
       "subtitle": "Le niveau de complétude des bulletins de chaque classe ; publiez-les ou tamponnez-les quand ils sont prêts.",

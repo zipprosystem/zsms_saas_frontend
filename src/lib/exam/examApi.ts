@@ -209,8 +209,14 @@ export const EXAM_LIVE = {
    * comment grades (domain form_tutor / house) are NOT wired.
    */
   rpTraits: true,
-  /** Publish / Unpublish / Stamp, report-card generation and View PDF. */
-  rpPublish: false,
+  /**
+   * Publish / Unpublish / Stamp, report-card generation and View PDF (live
+   * 2026-12-09). Per report card (POST erp/report-cards/:id/…), generate
+   * per student first when a row has no card, publish-all for the arm;
+   * View PDF = the rendered file's signed URL (GET erp/files/:id/download-url).
+   * Contract: reportProgression/reportProgressionApi.ts "LIVE PUBLISH".
+   */
+  rpPublish: true,
   /** The inline View Report viewer opened from Report Progression. */
   rpViewer: false,
   /** HELD — no delivery route; do not wire. Send Result to Parent stays on the mock. */

@@ -79,6 +79,8 @@ const publishSend = examSender("rpPublish");
  *     the exam.report_progression.* credentials (403 FORBIDDEN).
  *     A class is bounded (≈ tens of students), so no paging — FLAGGED.
  *
+ *   MOCK ONLY (the deployed backend acts per report card — see LIVE
+ *   PUBLISH at the end of this file):
  *   POST /api/v1/erp/report-progression/publish    body { term_id, point, student_ids[] }
  *   POST /api/v1/erp/report-progression/unpublish  body { term_id, point, student_ids[] }
  *   POST /api/v1/erp/report-progression/stamp      body { term_id, point, student_ids[] }
@@ -309,9 +311,9 @@ export function runProgressionAction(
 }
 
 /**
- * View PDF: the published PDF when the backend has one (DEC-008 —
- * pdf_url / pdf_file_id), else null = show the on-screen report render
- * as the stand-in. Swapping in the real PDF needs no screen change.
+ * MOCK View PDF: the mock's pdf_url when it has one, else null = show the
+ * on-screen report render as the stand-in. Live rows never use this:
+ * livePdfFileId + getFileDownloadUrl, with no on-screen fallback.
  */
 export function publishedPdfUrl(row: ProgressionStudent): string | null {
   return row.published && row.pdf_url ? row.pdf_url : null;
@@ -579,4 +581,156 @@ export function filterByPublishStatus(rows: ProgressionStudent[], status: Publis
   if (status === "published") return rows.filter((row) => !!row.published);
   if (status === "unpublished") return rows.filter((row) => !row.published);
   return rows;
+}
+
+// ---------------------------------------------------------------------------
+// LIVE PUBLISH (EXAM_LIVE.rpPublish) — deployed backend main 5e5bd0a
+// (src/modules/report-cards, report-progression, files; read via gh
+// 2026-12-09). Per REPORT CARD, never the mock's student_ids batch.
+//
+//   POST erp/report-cards/generate { class_arm_id, term_id, variant, student_id }
+//     -> { items: [report_card], job: null, … }  WITH student_id it runs
+//     now (and renders a draft PDF). WITHOUT one it queues a class job
+//     (poll GET erp/report-cards/jobs/:id) — NOT used here: a publish
+//     generates per student, and Publish All goes to publish-all.
+//     Role gate only (examinations.manage).
+//   POST erp/report-cards/:id/publish    exam.report_progression.publish
+//     Renders the PDF in the request (REPORT_PDF_RENDERER: chromium worker
+//     or the helvetica fallback), uploads it (files, purpose report_card),
+//     sets status published + published_at + pdf_file_id. A render or
+//     upload failure fails the call (nothing is published).
+//   POST erp/report-cards/:id/unpublish  exam.report_progression.publish
+//     status ready, published_at NULL; pdf_file_id kept (view_pdf false).
+//   POST erp/report-cards/:id/stamp      exam.report_progression.stamp
+//     stamped true; re-renders when the content changes (new pdf_file_id);
+//     published_at unchanged.
+//     -> each: report_card { id, status, published_at, stamped,
+//        pdf_file_id, view_pdf, … }  (view_pdf = published AND a PDF)
+//   POST erp/report-cards/publish-all { class_arm_id, term_id, variant, exam_id? }
+//     -> { items, published, already_published,
+//          errors: [{ student_id, name, code, message }], variant, note }
+//     The whole arm; generates first where a student has no card / PDF.
+//     Per-student failures come back in errors (the call itself is 200).
+//   GET erp/files/:id/download-url -> { url, expires_in_seconds, expires_at }
+//     A short-lived signed URL (S3, Content-Disposition: attachment — the
+//     browser downloads the file rather than showing it inline). 503
+//     STORAGE_NOT_CONFIGURED when the tenant has no file storage.
+//
+// No exam_id is sent (as on the arm read): the backend resolves the
+// term's latest active exam for both.
+// ---------------------------------------------------------------------------
+
+/** Whether Publish / Unpublish / Stamp / View PDF talk to the deployed backend. */
+export function rpPublishLive(): boolean {
+  return !examUsesMock("rpPublish");
+}
+
+/** The arm + class term + point a live action acts in. */
+export type LivePublishScope = { class_arm_id: string; term_id: string; point: ProgressionPoint };
+
+export type LiveReportCard = { id: string; status: string; published_at: string | null; stamped: boolean; pdf_file_id: string | null; view_pdf: boolean };
+
+type Failure = Exclude<CrudResult<unknown>, { ok: true }>;
+
+/** A live bulk / single action: who went through, and who didn't (with the backend's reason). */
+export type LiveActionOutcome = {
+  done: string[];
+  failed: Array<{ student_id: string; name: string; result: Failure }>;
+};
+
+export type PublishAllOutcome = {
+  published: number;
+  already_published: number;
+  errors: Array<{ student_id: string; name: string; message: string }>;
+};
+
+function liveCardFromWire(value: unknown): LiveReportCard | null {
+  const r = rec(value);
+  const id = text(r.id);
+  if (!id) return null;
+  return {
+    id,
+    status: text(r.status),
+    published_at: isoTimestamp(r.published_at),
+    stamped: r.stamped === true,
+    pdf_file_id: typeof r.pdf_file_id === "string" && r.pdf_file_id ? r.pdf_file_id : null,
+    view_pdf: r.view_pdf === true,
+  };
+}
+
+/** Generate one student's card now (student_id = immediate, never the queued job); the new card's id. */
+export function generateLiveReportCard(scope: LivePublishScope, studentId: string): Promise<CrudResult<string>> {
+  const body = { class_arm_id: scope.class_arm_id, term_id: scope.term_id, variant: variantOfPoint(scope.point), student_id: studentId };
+  return publishSend("POST", "erp/report-cards/generate", body, (data) => {
+    const items = rec(data).items;
+    return (Array.isArray(items) ? liveCardFromWire(items[0])?.id : null) ?? null;
+  });
+}
+
+export function runLiveCardAction(action: ProgressionAction, cardId: string): Promise<CrudResult<LiveReportCard>> {
+  return publishSend("POST", `erp/report-cards/${encodeURIComponent(cardId)}/${action}`, {}, liveCardFromWire);
+}
+
+/**
+ * One action over the given rows, ONE STUDENT AT A TIME (each publish /
+ * stamp renders a PDF on the backend). A row with no card yet is
+ * generated first (publish / stamp; unpublish needs a card). Every
+ * student is attempted; failures are reported per student.
+ */
+export async function runLiveProgressionAction(
+  action: ProgressionAction,
+  rows: ProgressionStudent[],
+  scope: LivePublishScope,
+  onProgress?: (done: number) => void,
+): Promise<LiveActionOutcome> {
+  const outcome: LiveActionOutcome = { done: [], failed: [] };
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    let cardId = row.report_card_id ?? null;
+    let failure: Failure | null = null;
+    if (!cardId && action !== "unpublish") {
+      const generated = await generateLiveReportCard(scope, row.student_id);
+      if (generated.ok) cardId = generated.data;
+      else failure = generated;
+    }
+    if (cardId) {
+      const result = await runLiveCardAction(action, cardId);
+      if (!result.ok) failure = result;
+    } else if (!failure) {
+      failure = { ok: false, kind: "conflict" };
+    }
+    if (failure) outcome.failed.push({ student_id: row.student_id, name: row.student_name, result: failure });
+    else outcome.done.push(row.student_id);
+    onProgress?.(index + 1);
+  }
+  return outcome;
+}
+
+/** Publish the whole arm (backend generates where needed); per-student errors come back in the body. */
+export function publishAllLive(scope: LivePublishScope): Promise<CrudResult<PublishAllOutcome>> {
+  const body = { class_arm_id: scope.class_arm_id, term_id: scope.term_id, variant: variantOfPoint(scope.point) };
+  return publishSend("POST", "erp/report-cards/publish-all", body, (data) => {
+    const r = rec(data);
+    return {
+      published: num(r.published) ?? 0,
+      already_published: num(r.already_published) ?? 0,
+      errors: (Array.isArray(r.errors) ? r.errors : []).map((item) => {
+        const e = rec(item);
+        return { student_id: text(e.student_id), name: text(e.name), message: text(e.message) || text(e.code) };
+      }),
+    };
+  });
+}
+
+/** The live row's rendered PDF file, only when the backend says it may be viewed (view_pdf). */
+export function livePdfFileId(row: ProgressionStudent): string | null {
+  return row.view_pdf && row.pdf_file_id ? row.pdf_file_id : null;
+}
+
+/** A short-lived signed URL for a stored file (the rendered report-card PDF). */
+export function getFileDownloadUrl(fileId: string): Promise<CrudResult<string>> {
+  return publishSend("GET", `erp/files/${encodeURIComponent(fileId)}/download-url`, undefined, (data) => {
+    const url = text(rec(data).url);
+    return url || null;
+  });
 }

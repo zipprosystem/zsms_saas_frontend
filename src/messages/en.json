@@ -3997,7 +3997,15 @@
         "chooseArm": "Open a class arm from Report Progression to see its students.",
         "backToList": "Back to Report Progression",
         "readOnly": "Publishing, stamping and View Report will be connected in later updates. Use View Details to enter a student's marks, comments and attendance.",
-        "armFilter": "Class / arm"
+        "armFilter": "Class / arm",
+        "progress": "Working through the reports: {done} of {total} done. Each report's PDF is rendered as it goes, so this can take a moment.",
+        "progressAll": "Publishing every report in this arm. Each PDF is rendered as it goes, so this can take a while.",
+        "failedTitle": "{count, plural, one {# report didn't go through} other {# reports didn't go through}}:",
+        "failedItem": "{name}: {reason}",
+        "partialToast": "{count, plural, one {# report didn't go through} other {# reports didn't go through}}",
+        "publishAllDone": "{published, plural, one {# report published} other {# reports published}}{already, plural, =0 {} other {, # already published}}",
+        "noCard": "No report card has been generated for this student yet.",
+        "pdfFailed": "The PDF for {name} couldn't be opened: {reason}"
       },
       "title": "Report Progression",
       "subtitle": "How complete each class's reports are, and publish or stamp them when they're ready.",
