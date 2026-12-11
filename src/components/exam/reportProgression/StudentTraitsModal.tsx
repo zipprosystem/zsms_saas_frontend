@@ -86,9 +86,14 @@ export function StudentTraitsModal({
   useEffect(() => {
     if (isOpen) setDraft({ ...baseline, ...retry });
     else {
+      // Keep the SAME empty values when there's nothing to clear: `retry` is a
+      // dependency here, so a fresh {} on every closed render re-ran this
+      // effect forever (the modal is always mounted, closed, on View Details).
+      // That endless update loop starved the router's transition: "Back to
+      // Class Progression" silently did nothing (no URL change, no error).
       setSaveError(null);
-      setFailed([]);
-      setRetry({});
+      setFailed((current) => (current.length === 0 ? current : []));
+      setRetry((current) => (Object.keys(current).length === 0 ? current : {}));
     }
   }, [isOpen, baseline, retry]);
 
