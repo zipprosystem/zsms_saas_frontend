@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/Select";
 import { Segmented } from "@/components/ui/Segmented";
 import { fetchPreviewHtml, templateHtmlQueryKey } from "@/components/setup/assessmentConfiguration/TemplatePreviewFrame";
-import { isDevBypassUnavailable, throwIfTransient } from "@/lib/setup/crudTypes";
+import { isDevBypassUnavailable, throwIfTransient, type CrudResult } from "@/lib/setup/crudTypes";
 import { STRUCTURAL_STALE_TIME_MS } from "@/lib/queryClient";
-import { getReportPayload, REPORT_VARIANTS, reportQueryKeys, type ReportPayloadDomain, type ReportVariant } from "@/lib/exam/report/reportPayload";
+import { getReportPayload, REPORT_VARIANTS, reportQueryKeys, type ReportPayload, type ReportPayloadDomain, type ReportVariant } from "@/lib/exam/report/reportPayload";
 import { buildReportSrcDoc, declaredPages, HEIGHT_MESSAGE, PRINT_MESSAGE, reportFileName } from "@/lib/exam/report/reportSrcDoc";
 
 /** Template text the viewer translates (exam.viewResults.report.templateLabels.*), passed in as window.__ZSMS_LABELS__. */
@@ -89,6 +89,7 @@ export function StudentReportViewer({
   onClose,
   defaultVariant = null,
   domain = "results",
+  source,
 }: {
   student: { id: string; name: string } | null;
   termId: string;
@@ -98,6 +99,15 @@ export function StudentReportViewer({
   defaultVariant?: ReportVariant | null;
   /** Report Progression opens it on its own flag (rpViewer); View Results on `results`. */
   domain?: ReportPayloadDomain;
+  /**
+   * Where the payload comes from instead of the default read: Report
+   * Progression on the deployed backend (GET erp/report-cards/preview,
+   * liveReportPreviewApi.ts). null variant = the caller's default.
+   */
+  source?: {
+    queryKey: (variant: ReportVariant | null) => readonly unknown[];
+    load: (variant: ReportVariant | null) => Promise<CrudResult<ReportPayload>>;
+  };
 }) {
   const t = useTranslations();
   const k = (key: string, values?: Record<string, string | number>) => t(`exam.viewResults.report.${key}`, values);
@@ -117,8 +127,8 @@ export function StudentReportViewer({
   }, [isOpen, defaultVariant]);
 
   const payloadQuery = useQuery({
-    queryKey: reportQueryKeys.payload(domain, student?.id ?? "", termId, variant),
-    queryFn: () => getReportPayload(student?.id ?? "", termId, variant, domain).then(throwIfTransient),
+    queryKey: source ? source.queryKey(variant) : reportQueryKeys.payload(domain, student?.id ?? "", termId, variant),
+    queryFn: () => (source ? source.load(variant) : getReportPayload(student?.id ?? "", termId, variant, domain)).then(throwIfTransient),
     enabled: isOpen && !!student && !!termId,
     // Switching variant keeps the current report up (and the controls in place) until the new one arrives.
     placeholderData: (previous) => previous,
