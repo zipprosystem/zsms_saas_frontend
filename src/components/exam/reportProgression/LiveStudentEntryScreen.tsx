@@ -25,6 +25,7 @@ import {
   isProgressionPoint,
   isPublishStatusFilter,
   liveProgressionQueryKeys,
+  variantOfPoint,
   type ProgressionPoint,
   type PublishStatusFilter,
 } from "@/lib/exam/reportProgression/reportProgressionApi";
@@ -46,6 +47,10 @@ import { useStudentMarksEntry } from "@/components/exam/reportProgression/useStu
 import { AttendanceBox, CommentField } from "@/components/exam/reportProgression/reportFieldInputs";
 import { AnalyzeWithAiButton } from "@/components/exam/broadsheet/broadsheetShared";
 import { StudentTraitsModal } from "@/components/exam/reportProgression/StudentTraitsModal";
+import { StudentReportViewer } from "@/components/exam/results/StudentReportViewer";
+import { useLiveReportSource } from "@/components/exam/reportProgression/useLiveReportSource";
+import { ConfirmDialog } from "@/components/setup/ConfirmDialog";
+import { liveReportPreviewEnabled } from "@/lib/exam/reportProgression/liveReportPreviewApi";
 import { studentTraitsLive, type StudentTraitKind } from "@/lib/exam/reportProgression/studentTraitsApi";
 
 /** One saved / failed item of the last save (a subject, a comment or attendance). */
@@ -224,8 +229,9 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
   const previous = index > 0 ? list[index - 1] : null;
   const nextRow = index >= 0 && index < list.length - 1 ? list[index + 1] : null;
 
-  const handleSave = async () => {
-    if (!arm || !exam || dirtyCount === 0 || invalidCount > 0) return;
+  /** true = everything saved (View Report opens on it). */
+  const handleSave = async (): Promise<boolean> => {
+    if (!arm || !exam || dirtyCount === 0 || invalidCount > 0) return dirtyCount === 0;
     setSaving(true);
     const result: SaveOutcome = { saved: [], failed: [] };
     const reason = (failed: CrudResult<unknown>) => failureMessage(failed, t) ?? t("setup.crudScreen.errors.saveFailed");
@@ -282,6 +288,23 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
     void queryClient.invalidateQueries({ queryKey: resultsQueryKeys.all });
     void queryClient.invalidateQueries({ queryKey: reportQueryKeys.all });
     invalidateReportProgression(queryClient);
+    return result.failed.length === 0;
+  };
+
+  // --- View Report (rpViewer live): the read-only preview of what's SAVED, for this point's exam ---
+  const viewerOn = liveReportPreviewEnabled();
+  const [reportOpen, setReportOpen] = useState(false);
+  const [saveBeforeReport, setSaveBeforeReport] = useState(false);
+  const armItems = armData?.items;
+  const previewRow = useMemo(() => armItems?.find((row) => row.student_id === studentId) ?? detail?.row ?? null, [armItems, studentId, detail]);
+  const reportSource = useLiveReportSource(viewerOn ? armData : null, previewRow, point, examId);
+  const openReport = () => {
+    if (dirtyCount > 0) setSaveBeforeReport(true);
+    else setReportOpen(true);
+  };
+  const saveThenOpenReport = async () => {
+    setSaveBeforeReport(false);
+    if (await handleSave()) setReportOpen(true);
   };
 
   const discard = () => {
@@ -393,6 +416,11 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
         {back}
         <div className="flex flex-wrap gap-2">
           <AnalyzeWithAiButton />
+          {viewerOn && reportSource ? (
+            <Button type="button" variant="secondary" onClick={openReport} disabled={saving} className="h-10 px-4 text-sm">
+              {k("viewReport.action")}
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -547,6 +575,28 @@ export function LiveStudentEntryScreen({ classId, studentId }: { classId: string
         />
       ) : null}
       {dialog}
+      {viewerOn ? (
+        <>
+          <ConfirmDialog
+            isOpen={saveBeforeReport}
+            title={k("viewReport.saveTitle")}
+            message={invalidCount > 0 ? k("viewReport.invalid", { count: invalidCount }) : k("viewReport.saveMessage", { count: dirtyCount })}
+            confirmLabel={k("viewReport.saveAndView")}
+            isConfirming={saving}
+            onCancel={() => setSaveBeforeReport(false)}
+            onConfirm={() => (invalidCount > 0 ? setSaveBeforeReport(false) : void saveThenOpenReport())}
+          />
+          <StudentReportViewer
+            student={{ id: studentId, name: studentName }}
+            termId={termId}
+            isOpen={reportOpen}
+            defaultVariant={variantOfPoint(point)}
+            domain="rpViewer"
+            source={reportSource}
+            onClose={() => setReportOpen(false)}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

@@ -217,8 +217,13 @@ export const EXAM_LIVE = {
    * Contract: reportProgression/reportProgressionApi.ts "LIVE PUBLISH".
    */
   rpPublish: true,
-  /** The inline View Report viewer opened from Report Progression. */
-  rpViewer: false,
+  /**
+   * The inline View Report viewer opened from Report Progression (live
+   * 2026-12-11, GENERAL only): the read-only GET erp/report-cards/preview,
+   * mapped onto the template payload. Never POST generate (it re-renders the
+   * PDF and clears published_at). Contract: reportProgression/liveReportPreviewApi.ts.
+   */
+  rpViewer: true,
   /** HELD — no delivery route; do not wire. Send Result to Parent stays on the mock. */
   rpSend: false,
   /** Setup › Grades, Progress Grades, trait masters. */

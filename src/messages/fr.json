@@ -4013,7 +4013,8 @@
         "partialToast": "{count, plural, one {# bulletin n'a pas abouti} other {# bulletins n'ont pas abouti}}",
         "publishAllDone": "{published, plural, one {# bulletin publié} other {# bulletins publiés}}{already, plural, =0 {} other {, # déjà publié(s)}}",
         "noCard": "Aucun bulletin n'a encore été généré pour cet élève.",
-        "pdfFailed": "Le PDF de {name} n'a pas pu être ouvert : {reason}"
+        "pdfFailed": "Le PDF de {name} n'a pas pu être ouvert : {reason}",
+        "pdfDownloadFailed": "Le PDF de {name} n'a pas pu être téléchargé : {reason}"
       },
       "title": "Progression des bulletins",
       "subtitle": "Le niveau de complétude des bulletins de chaque classe ; publiez-les ou tamponnez-les quand ils sont prêts.",
@@ -4062,6 +4063,7 @@
         "rowActions": "Actions pour {name}",
         "progressionOf": "Progression du bulletin de {name}",
         "viewPdfOf": "Voir le PDF de {name}",
+        "downloadPdfOf": "Télécharger le bulletin PDF de {name}",
         "subjectScope": "Vous ne voyez que les élèves et la ou les matières que vous enseignez. La publication, le tamponnage et les appréciations du professeur principal / du chef d'établissement relèvent du professeur principal.",
         "mixedScope": "Dans les divisions où vous enseignez seulement une matière, vous ne voyez que vos élèves et votre ou vos matières — ces bulletins sont en lecture seule ici.",
         "empty": {
@@ -4090,6 +4092,7 @@
         "viewDetails": "Voir les détails",
         "viewReport": "Voir le bulletin",
         "viewPdf": "Voir le PDF",
+        "downloadPdf": "Télécharger",
         "publish": "Publier",
         "unpublish": "Dépublier",
         "stamp": "Tamponner",

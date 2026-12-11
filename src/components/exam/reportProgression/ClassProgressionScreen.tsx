@@ -15,6 +15,7 @@ import { MoreVerticalIcon } from "@/components/icons/students/MoreVerticalIcon";
 import { failureMessage, MockActingAsPicker, Notice, useMockActingAs } from "@/components/exam/examEntryShared";
 import { examUsesMock, type ExamDomain } from "@/lib/exam/examApi";
 import { StudentReportViewer } from "@/components/exam/results/StudentReportViewer";
+import { useLiveReportSource } from "@/components/exam/reportProgression/useLiveReportSource";
 import { REPORT_PROGRESSION_HREF, reportProgressionClassHref } from "@/components/exam/examTabsConfig";
 import {
   filterByPublishStatus,
@@ -127,7 +128,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   };
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [report, setReport] = useState<{ student: { id: string; name: string } | null; open: boolean }>({ student: null, open: false });
+  const [report, setReport] = useState<{ student: { id: string; name: string } | null; row: ProgressionStudent | null; open: boolean }>({ student: null, row: null, open: false });
   const [pendingPublish, setPendingPublish] = useState<PendingPublish | null>(null);
   /** Live: the students the last action didn't go through for (kept until the next action / scope change). */
   const [failures, setFailures] = useState<ActionFailure[]>([]);
@@ -150,6 +151,8 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   const termId = data?.term_id ?? term;
   // Live has no status filter on the API: applied here. The mock filters server-side.
   const items = useMemo(() => (live && data ? filterByPublishStatus(data.items, status) : (data?.items ?? [])), [live, data, status]);
+  // Live View Report: the read-only preview (GET erp/report-cards/preview); undefined on the mock.
+  const reportSource = useLiveReportSource(live ? data : null, report.row, point);
   const title = data?.arm ? t("exam.viewResults.armName", { class: data.arm.class_name, arm: data.arm.arm_name }) : (data?.class_name ?? "…");
 
   const needle = search.trim().toLowerCase();
@@ -251,7 +254,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     else setPendingPublish({ rows: targets, incomplete, all: publishLive && bulk && ticked.length === 0 });
   };
 
-  const openReport = (row: ProgressionStudent) => setReport({ student: { id: row.student_id, name: row.student_name }, open: true });
+  const openReport = (row: ProgressionStudent) => setReport({ student: { id: row.student_id, name: row.student_name }, row, open: true });
   /** Mock: the mock's pdf_url, else the on-screen report as the stand-in. */
   const viewPdf = (row: ProgressionStudent) => {
     const url = publishedPdfUrl(row);
@@ -268,7 +271,8 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     if (!fileId) return;
     const tab = window.open("", "_blank");
     setPdfOpening(row.student_id);
-    const result = await getFileDownloadUrl(fileId);
+    // inline: the PDF opens in the tab instead of downloading (Download below keeps attachment).
+    const result = await getFileDownloadUrl(fileId, "inline");
     setPdfOpening(null);
     if (!result.ok) {
       tab?.close();
@@ -281,6 +285,31 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
     } else {
       window.open(result.data, "_blank", "noopener,noreferrer");
     }
+  };
+  /** Live: the same file as an attachment (the backend's default) — the browser downloads it; this page stays. */
+  const downloadLivePdf = async (row: ProgressionStudent) => {
+    const fileId = livePdfFileId(row);
+    if (!fileId) return;
+    setPdfOpening(row.student_id);
+    const result = await getFileDownloadUrl(fileId, "attachment");
+    setPdfOpening(null);
+    if (!result.ok) {
+      showToast(k("live.pdfDownloadFailed", { name: row.student_name, reason: reasonOf(result) }), "error");
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = result.data;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+  /** Download is live only (the mock's pdf_url is a stand-in, not a stored file). */
+  const downloadHandler = (row: ProgressionStudent): (() => void) | null => {
+    if (!publishWired || !publishLive || !livePdfFileId(row)) return null;
+    return () => {
+      if (pdfOpening !== row.student_id) void downloadLivePdf(row);
+    };
   };
   const pdfHandler = (row: ProgressionStudent): (() => void) | null => {
     if (!publishWired) return null;
@@ -299,7 +328,9 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
   const selectable = publishWired;
   // View Details on live is General only this stage (British entry comes later): hidden on a British arm.
   const entryWired = wired("rpStudentEntry") && !(live && data?.assessment_mode === "grade_based");
-  const hasRowActions = entryWired || viewerWired || publishWired;
+  // View Report on live reads the General report payload this stage (British arms wait for academicReport).
+  const reportWired = viewerWired && !(live && data?.assessment_mode === "grade_based");
+  const hasRowActions = entryWired || reportWired || publishWired;
   const showArmColumn = !live;
   const publishTargets = targets.filter((row) => !row.published);
   const stampTargets = targets.filter((row) => !row.stamped);
@@ -357,7 +388,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
             {rows.map(({ row, serial }) => {
               const menuItems: ActionsMenuItem[] = [
                 ...(entryWired ? [{ key: "details", label: k("menu.viewDetails"), onClick: () => router.push(studentHref(row)) }] : []),
-                ...(viewerWired ? [{ key: "report", label: k("menu.viewReport"), onClick: () => openReport(row) }] : []),
+                ...(reportWired ? [{ key: "report", label: k("menu.viewReport"), onClick: () => openReport(row) }] : []),
                 ...(publishWired && canPublish && row.can_manage
                   ? [
                       row.published
@@ -407,7 +438,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
                     <ActivityCell activity={row.latest_activity} />
                   </td>
                   <td className={TD}>
-                    <TimeStampCell row={row} onViewPdf={pdfHandler(row)} />
+                    <TimeStampCell row={row} onViewPdf={pdfHandler(row)} onDownloadPdf={downloadHandler(row)} />
                   </td>
                   {hasRowActions ? (
                     <td className={`${TD} text-right`}>
@@ -595,6 +626,7 @@ export function ClassProgressionScreen({ classId }: { classId: string }) {
         isOpen={report.open}
         defaultVariant={variantOfPoint(point)}
         domain="rpViewer"
+        source={reportSource}
         onClose={() => setReport((current) => ({ ...current, open: false }))}
       />
     </div>
@@ -635,8 +667,8 @@ function ActivityCell({ activity }: { activity: ProgressionActivity | null }) {
 }
 
 /** Published / Unpublished · Stamped · View PDF (published only), in that order. */
-/** onViewPdf null = no View PDF (not wired, or live with no viewable PDF: view_pdf false). */
-function TimeStampCell({ row, onViewPdf }: { row: ProgressionStudent; onViewPdf: (() => void) | null }) {
+/** onViewPdf null = no View PDF (not wired, or live with no viewable PDF: view_pdf false). onDownloadPdf null = no Download (mock, or no PDF). */
+function TimeStampCell({ row, onViewPdf, onDownloadPdf }: { row: ProgressionStudent; onViewPdf: (() => void) | null; onDownloadPdf: (() => void) | null }) {
   const t = useTranslations("exam.reportProgression");
   const format = useFormatter();
   return (
@@ -657,6 +689,16 @@ function TimeStampCell({ row, onViewPdf }: { row: ProgressionStudent; onViewPdf:
             className="ml-1 rounded text-xs font-medium text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {t("menu.viewPdf")}
+          </button>
+        ) : null}
+        {row.published && onDownloadPdf ? (
+          <button
+            type="button"
+            onClick={onDownloadPdf}
+            aria-label={t("class.downloadPdfOf", { name: row.student_name })}
+            className="ml-1 rounded text-xs font-medium text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {t("menu.downloadPdf")}
           </button>
         ) : null}
       </span>

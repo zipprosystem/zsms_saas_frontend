@@ -727,9 +727,14 @@ export function livePdfFileId(row: ProgressionStudent): string | null {
   return row.view_pdf && row.pdf_file_id ? row.pdf_file_id : null;
 }
 
-/** A short-lived signed URL for a stored file (the rendered report-card PDF). */
-export function getFileDownloadUrl(fileId: string): Promise<CrudResult<string>> {
-  return publishSend("GET", `erp/files/${encodeURIComponent(fileId)}/download-url`, undefined, (data) => {
+/**
+ * A short-lived signed URL for a stored file (the rendered report-card PDF).
+ * disposition (backend 039184d, stored PDFs only): "inline" opens in a browser
+ * tab (View PDF); "attachment" — the backend default — downloads it.
+ */
+export function getFileDownloadUrl(fileId: string, disposition: "inline" | "attachment" = "attachment"): Promise<CrudResult<string>> {
+  const query = disposition === "inline" ? "?disposition=inline" : "";
+  return publishSend("GET", `erp/files/${encodeURIComponent(fileId)}/download-url${query}`, undefined, (data) => {
     const url = text(rec(data).url);
     return url || null;
   });
