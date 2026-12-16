@@ -44,9 +44,22 @@ import type { CrudResult } from "@/lib/setup/crudTypes";
 // Mapped beyond what the PDF fills today (the preview carries them; FLAGGED
 // for Muntajir so the PDF matches): subjects' ca / exam / teacher / class
 // stats, remarks.head_teacher (term remark head_teacher|principal).
-// Left empty, as on the PDF: meta.points (no label / kind / max in the
-// preview), components (keyed by structure id, no labels), grade_key (no
-// min / max / remark), traits (rows carry no skill name), earlier terms.
+//
+// PR #52 additions (backend eeb0307 "unify preview and PDF payload"):
+//   meta.grade_ranges [{grade, min, max, remark, weight, gpa, is_pass,
+//     show_on_report}]                         -> grade_key
+//   meta.rating_key [{rating, descriptor, descriptors}] -> traits.rating_key
+//   subjects[].ca_max / exam_max (sum of the exam structure's ca / exam
+//     leaves; null = none)                     -> meta.points[ca|exam].max
+//   subjects[].component_rows [{label, score, max, kind ca|exam}]
+//                                              -> subjects[].components
+//   students[].traits [{domain, skill, name, value, descriptor}]
+//     (assessed rows only, School Type master order; skill null = no
+//     matching master)                         -> traits.psychomotor / affective
+//   Remark: the subject's own remark, else its grade's band remark from
+//   grade_ranges (derived here, display only).
+// Still empty: earlier terms; meta.points labels (General templates don't
+// print them; empty keeps the print file name as before).
 // ---------------------------------------------------------------------------
 
 const send = examSender("rpViewer");
@@ -128,6 +141,58 @@ async function signedImageUrl(fileId: string | null): Promise<string | null> {
 
 type WireSignature = { role: string; name: string; fileId: string | null };
 
+/** meta.grade_ranges -> grade_key (report-chromium gradeKey). */
+function gradeKeyOf(value: unknown): ReportPayload["grade_key"] {
+  return arr(value)
+    .map(rec)
+    .filter((band) => typeof band.grade === "string" && band.grade.trim() !== "")
+    .map((band) => ({
+      grade: String(band.grade),
+      min: num(band.min),
+      max: num(band.max),
+      remark: str(band.remark) ?? "",
+      show_on_report: band.show_on_report !== false,
+      gpa: num(band.gpa),
+      weight: num(band.weight),
+    }));
+}
+
+/** meta.rating_key -> traits.rating_key. */
+function ratingKeyOf(value: unknown): ReportPayload["traits"]["rating_key"] {
+  return arr(value)
+    .map(rec)
+    .filter((row) => str(row.rating) !== null)
+    .map((row) => {
+      const descriptors: Record<string, string> = {};
+      for (const [domain, text] of Object.entries(rec(row.descriptors))) if (typeof text === "string" && text.trim()) descriptors[domain] = text;
+      return { rating: String(row.rating), descriptor: str(row.descriptor) ?? "", descriptors };
+    });
+}
+
+/** students[].traits of one domain -> the template's rows (report-chromium chromiumTrait); rating = the level's value as text. */
+function traitsOf(value: unknown, domain: "psychomotor" | "affective"): ReportPayload["traits"]["psychomotor"] {
+  return arr(value)
+    .map(rec)
+    .filter((row) => row.domain === domain)
+    .map((row) => {
+      const rating = num(row.value);
+      return { skill: str(row.skill) ?? "", rating: rating === null ? null : String(rating), descriptor: str(row.descriptor) ?? str(row.name) };
+    });
+}
+
+/** subjects[].component_rows -> components (General score leaves). */
+function componentsOf(value: unknown): ReportPayload["subjects"][number]["components"] {
+  return arr(value)
+    .map(rec)
+    .filter((row) => (row.kind === "ca" || row.kind === "exam") && num(row.max) !== null)
+    .map((row) => ({
+      label: typeof row.label === "string" ? row.label : "",
+      score: num(row.score) ?? str(row.score),
+      max: num(row.max) as number,
+      kind: row.kind as "ca" | "exam",
+    }));
+}
+
 /** The preview's student, mapped onto the template payload. Exported for the offline check. */
 export function previewToReportPayload(
   data: unknown,
@@ -164,17 +229,32 @@ export function previewToReportPayload(
   // The templates print the lead signer's remark from remarks.head_teacher (Principal-led reports too).
   const leadTypes = signatures.head_teacher ? ["head_teacher", "principal"] : ["principal", "head_teacher"];
 
+  const gradeKey = gradeKeyOf(meta.grade_ranges);
+  /** A grade's band remark (the first band with that grade). */
+  const bandRemark = (grade: string | null) => (grade ? str(gradeKey.find((band) => band.grade === grade)?.remark) : null);
+  const general = context.assessmentMode === "component_based";
+  // The structure is the exam's, so every subject carries the same maxima: the first subject that has one.
+  const maxOf = (key: "ca_max" | "exam_max") => subjects.map((s) => num(s[key])).find((value) => value !== null) ?? null;
+  const points: ReportPayload["meta"]["points"] = general
+    ? (meta.variant === "progress" ? (["ca"] as const) : (["ca", "exam"] as const)).map((kind) => ({
+        label: "",
+        kind,
+        max: maxOf(kind === "ca" ? "ca_max" : "exam_max"),
+        show_grade_book: true,
+      }))
+    : [];
+
   const mappedSubjects: ReportPayload["subjects"] = subjects.map((s) => ({
     name: typeof s.name === "string" ? s.name : "",
     teacher_name: str(s.teacher),
-    components: [],
+    components: general ? componentsOf(s.component_rows) : [],
     ca: num(s.ca),
     exam: num(s.exam),
     total: num(s.total),
     grade: str(s.grade),
     grade_weight: num(s.grade_weight),
     gpa: num(s.gpa),
-    remark: str(s.remark),
+    remark: str(s.remark) ?? bandRemark(str(s.grade)),
     position: num(s.subject_position),
     cag: str(s.cag),
     mtg: str(s.mtg),
@@ -200,7 +280,7 @@ export function previewToReportPayload(
       variant: meta.variant,
       academic_year: { id: context.yearId, name: context.yearName },
       term: { id: context.termId, name: context.termName, number: 0, start_date: null, end_date: null },
-      points: [],
+      points,
       current_point_index: null,
       show_va: meta.show_va === true,
       pages: 1,
@@ -257,14 +337,14 @@ export function previewToReportPayload(
       va_average: num(rec(student.aggregate).va_average),
     },
     traits: {
-      psychomotor: [],
-      affective: [],
+      psychomotor: traitsOf(student.traits, "psychomotor"),
+      affective: traitsOf(student.traits, "affective"),
       engagement: null,
       learning_behaviour: null,
       boarding: null,
       form_tutor_comment: formTutorComment,
       comment_grades: null,
-      rating_key: [],
+      rating_key: ratingKeyOf(meta.rating_key),
     },
     remarks: {
       class_teacher: formTutorComment ?? pickRemark(termRemarks, ["class_teacher", "form_tutor"]),
@@ -272,7 +352,7 @@ export function previewToReportPayload(
       form_tutor: str(formTutor.name) || formTutorComment ? { name: str(formTutor.name), comment: formTutorComment } : null,
       boarding_house: str(boardingHouse.name) || str(boardingHouse.comment) ? { name: str(boardingHouse.name), comment: str(boardingHouse.comment) } : null,
     },
-    grade_key: [],
+    grade_key: gradeKey,
   };
 }
 
