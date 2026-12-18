@@ -217,7 +217,15 @@
     "choosePhoto": "Choose photo",
     "uploadFailed": "Something went wrong uploading the file. Please try again.",
     "downloadFailed": "Couldn't get a download link for this file. Please try again.",
-    "attachedFile": "Attached file"
+    "attachedFile": "Attached file",
+    "signature": {
+      "processing": "Preparing…",
+      "noInk": "No signature found in this image. Use dark ink on white paper.",
+      "unreadable": "This image couldn't be read. Try a JPG or PNG.",
+      "help": "Dark ink on white paper. The background is removed and the image trimmed to the signature.",
+      "previewAlt": "Signature preview",
+      "cleanedTooLarge": "The cleaned signature is over 2MB. Try a photo cropped closer to the signature."
+    }
   },
   "setup": {
     "header": {
@@ -1897,7 +1905,8 @@
         },
         "signature": {
           "label": "Signature",
-          "choose": "Upload signature"
+          "choose": "Upload signature",
+          "tooLarge": "Image must be 10MB or smaller"
         },
         "staffNo": {
           "label": "Staff ID (auto-generated)",

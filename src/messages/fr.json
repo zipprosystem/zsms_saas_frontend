@@ -217,7 +217,15 @@
     "choosePhoto": "Choisir une photo",
     "uploadFailed": "Une erreur est survenue lors de l'envoi du fichier. Veuillez réessayer.",
     "downloadFailed": "Impossible d'obtenir un lien de téléchargement pour ce fichier. Veuillez réessayer.",
-    "attachedFile": "Fichier joint"
+    "attachedFile": "Fichier joint",
+    "signature": {
+      "processing": "Préparation…",
+      "noInk": "Aucune signature trouvée dans cette image. Utilisez de l'encre foncée sur papier blanc.",
+      "unreadable": "Impossible de lire cette image. Essayez un JPG ou un PNG.",
+      "help": "Encre foncée sur papier blanc. Le fond est supprimé et l'image recadrée sur la signature.",
+      "previewAlt": "Aperçu de la signature",
+      "cleanedTooLarge": "La signature nettoyée dépasse 2 Mo. Essayez une photo recadrée plus près de la signature."
+    }
   },
   "setup": {
     "header": {
@@ -1905,7 +1913,8 @@
         },
         "signature": {
           "label": "Signature",
-          "choose": "Téléverser la signature"
+          "choose": "Téléverser la signature",
+          "tooLarge": "L'image doit faire 10 Mo au maximum"
         },
         "staffNo": {
           "label": "Identifiant (généré automatiquement)",

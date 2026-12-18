@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import { InputField } from "@/components/ui/Input";
 import { SelectField } from "@/components/ui/Select";
 import { AvatarUploadField } from "@/components/files/AvatarUploadField";
-import { FileAttachmentField } from "@/components/files/FileAttachmentField";
+import { SignatureUploadField } from "@/components/files/SignatureUploadField";
 import { validateFile } from "@/lib/files/fileValidation";
 import { StaffStepSection } from "@/components/hr/wizard/StaffStepSection";
 import { StaffAddressSections } from "@/components/hr/wizard/sections/StaffAddressSections";
@@ -12,6 +12,8 @@ import { NATIONAL_ID_MAX_LENGTH, type FieldErrors, type StaffForm } from "@/comp
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+/** Signature originals: a phone photo of the signature can be several MB; the cleaned PNG that's uploaded must still fit MAX_IMAGE_BYTES. */
+const MAX_SIGNATURE_ORIGINAL_BYTES = 10 * 1024 * 1024;
 
 /** Stored as these values; labels are translated. */
 export const STAFF_TITLES = ["Mr", "Mrs", "Miss", "Ms", "Dr", "Prof", "Engr", "Rev"] as const;
@@ -27,7 +29,9 @@ type StepProps = {
  * Step 1 — Profile, in order: photo + name + National ID, contact
  * (email), address, then personal (gender, date of birth, date joined).
  * Required core: first + last name, email, gender (National ID
- * optional). Photo/signature go through the real files service
+ * optional). Photo/signature go through the real files service; the
+ * signature is cleaned to a transparent PNG in the browser first
+ * (SignatureUploadField)
  * (unavailable under dev-bypass).
  */
 export function StaffProfileStep({ form, onChange, errors, staffNo }: StepProps) {
@@ -52,12 +56,17 @@ export function StaffProfileStep({ form, onChange, errors, staffNo }: StepProps)
             value={form.photo}
             onChange={(photo) => onChange({ photo })}
           />
-          <FileAttachmentField
+          <SignatureUploadField
             label={t("hr.wizard.fields.signature.label")}
             chooseLabel={t("hr.wizard.fields.signature.choose")}
-            accept="image/jpeg,image/png,image/webp"
             purpose="staff_signature"
-            {...imageValidation}
+            validate={(file) => validateFile(file, { allowedTypes: IMAGE_TYPES, maxSizeBytes: MAX_SIGNATURE_ORIGINAL_BYTES })}
+            validationMessages={{
+              unsupportedType: t("hr.wizard.fields.image.unsupportedType"),
+              tooLarge: t("hr.wizard.fields.signature.tooLarge"),
+            }}
+            validateCleaned={imageValidation.validate}
+            cleanedTooLargeMessage={t("files.signature.cleanedTooLarge")}
             value={form.signature}
             onChange={(signature) => onChange({ signature })}
           />
