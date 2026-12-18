@@ -58,6 +58,12 @@ import type { CrudResult } from "@/lib/setup/crudTypes";
 //     matching master)                         -> traits.psychomotor / affective
 //   Remark: the subject's own remark, else its grade's band remark from
 //   grade_ranges (derived here, display only).
+// Round 2: attendance.total -> total_days too (school days);
+// subjects_counted derived (shown subjects with a total).
+// Not in the preview (backend): admission number (only seat_no), term
+// start / end and resumption dates, class size (out_of), and the CA
+// point's component scores on a Full report (component_scores are read
+// from the report's own exam only).
 // Still empty: earlier terms; meta.points labels (General templates don't
 // print them; empty keeps the print file name as before).
 // ---------------------------------------------------------------------------
@@ -317,7 +323,8 @@ export function previewToReportPayload(
     attendance: {
       present: num(attendance.present),
       absent: num(attendance.absent),
-      total_days: null,
+      // attendance.total = the term's school days (term dates on Settings working days); also Times School Opened, as the PDF.
+      total_days: num(attendance.total),
       time_school_opened: num(attendance.total),
     },
     subjects: mappedSubjects,
@@ -329,7 +336,8 @@ export function previewToReportPayload(
       gpa: num(student.gpa),
       cumulative_average: num(student.cumulative_average),
       out_of: null,
-      subjects_counted: null,
+      // Shown subjects with a total (the results engine's counted set); unknown when the payload is own-subjects scoped.
+      subjects_counted: subjects.length < allSubjects.length ? null : subjects.filter((s) => num(s.total) !== null).length,
       subjects_passed: subjectsPassed,
       marks_obtainable: null,
       class_average: null,
